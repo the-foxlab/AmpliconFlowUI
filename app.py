@@ -60,103 +60,16 @@ st.set_page_config(
 
 ensure_static_results_link()
 
-CUSTOM_CSS = """
-<style>
-  /* Clean clinical/lab layout with generous breathing room */
-  #MainMenu, footer, [data-testid="stDeployButton"] { visibility: hidden; }
-  .block-container {
-    padding-top: 2rem;
-    padding-bottom: 3rem;
-    max-width: 1220px;
-  }
-  [data-testid="stSidebar"] {
-    background-color: #FFFFFF;
-    border-right: 1px solid #E2E8F0;
-  }
-  [data-testid="stSidebar"] .block-container {
-    padding-top: 1.5rem;
-  }
-  h1 {
-    font-size: 1.75rem !important;
-    font-weight: 650 !important;
-    letter-spacing: -0.02em;
-    color: #0F172A;
-    margin-bottom: 0.25rem !important;
-  }
-  h2, h3 {
-    font-weight: 600 !important;
-    letter-spacing: -0.01em;
-    color: #1E293B;
-  }
-  .page-subtitle {
-    color: #64748B;
-    font-size: 0.95rem;
-    margin-bottom: 1.5rem;
-  }
-  .step-label {
-    font-size: 0.72rem;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: #0F766E;
-    margin-bottom: 0.15rem;
-  }
-  .status-pill {
-    display: inline-block;
-    padding: 0.2rem 0.65rem;
-    border-radius: 999px;
-    font-size: 0.75rem;
-    font-weight: 650;
-    letter-spacing: 0.04em;
-  }
-  .pill-running   { background: #FEF3C7; color: #92400E; }
-  .pill-completed { background: #DCFCE7; color: #166534; }
-  .pill-failed    { background: #FEE2E2; color: #991B1B; }
-  .pill-cancelled { background: #E2E8F0; color: #334155; }
-  .pill-idle      { background: #F1F5F9; color: #475569; }
-  div[data-testid="stVerticalBlockBorderWrapper"] {
-    background-color: #FFFFFF;
-    border: 1px solid #E2E8F0 !important;
-    border-radius: 12px !important;
-    padding: 0.25rem 0.5rem;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
-  }
-  .stButton > button, .stLinkButton > a, .stDownloadButton > button {
-    border-radius: 8px !important;
-    font-weight: 500 !important;
-  }
-  .report-frame-wrap {
-    border: 1px solid #E2E8F0;
-    border-radius: 12px;
-    overflow: hidden;
-    background: #FFFFFF;
-  }
-  /* Replace Streamlit's running stick-figure with a clean rotating spinner */
-  @keyframes cvg-spin {
-    to { transform: rotate(360deg); }
-  }
-  [data-testid="stStatusWidgetRunningIcon"] svg,
-  [data-testid="stStatusWidgetRunningIcon"] img {
-    display: none !important;
-  }
-  [data-testid="stStatusWidgetRunningIcon"] {
-    display: inline-flex !important;
-    align-items: center;
-    justify-content: center;
-  }
-  [data-testid="stStatusWidgetRunningIcon"]::after {
-    content: "";
-    display: inline-block;
-    width: 15px;
-    height: 15px;
-    border: 2.5px solid #CBD5E1;
-    border-top-color: #0F766E;
-    border-radius: 50%;
-    animation: cvg-spin 0.75s linear infinite;
-  }
-</style>
-"""
-st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
+STYLES_PATH = Path(__file__).resolve().parent / "styles" / "main.css"
+
+
+def _load_styles() -> None:
+    if STYLES_PATH.is_file():
+        css = STYLES_PATH.read_text(encoding="utf-8")
+        st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
+
+
+_load_styles()
 
 NAV_ITEMS = ["New Run", "Monitor", "Reports", "Settings"]
 
@@ -348,7 +261,7 @@ def _render_new_run_page() -> None:
                         format_func=lambda n: n if n else "(None)",
                     )
                 with c5:
-                    st.markdown("<div style='height:1.75rem'></div>", unsafe_allow_html=True)
+                    st.markdown('<div class="btn-spacer"></div>', unsafe_allow_html=True)
                     load_clicked = st.button("Load Samples", type="primary", use_container_width=True)
 
                 if load_clicked:
@@ -388,7 +301,7 @@ def _render_new_run_page() -> None:
                         format_func=lambda p: p.name,
                     )
                 with c2:
-                    st.markdown("<div style='height:1.75rem'></div>", unsafe_allow_html=True)
+                    st.markdown('<div class="btn-spacer"></div>', unsafe_allow_html=True)
                     if st.button("Load Sheet", type="primary", use_container_width=True):
                         try:
                             rows = load_existing_sheet_as_rows(chosen_existing, panels, respro_dbs)

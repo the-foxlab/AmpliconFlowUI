@@ -1,0 +1,84 @@
+# Architecture & Streamlit Logic
+
+This document explains how the `workflow_ui` application is structured, how Streamlit state and reruns are managed, how Snakemake jobs run safely in the background, and how interactive HTML reports are served over a single SSH-forwarded port.
+
+---
+
+## 1. Directory Layout & Separation of Concerns
+
+```text
+workflow_ui/
+├── app.py                  # Streamlit UI views & session-state orchestration
+├── backend.py              # Pure-Python workspace discovery, validation, config I/O, runner
+├── run_wrapper.py          # Detached subprocess supervisor for Snakemake runs
+├── run_ui.sh               # Localhost-only launcher (creates static symlink & starts Streamlit)
+├── environment_ui.yaml     # Conda environment (Snakemake base + Streamlit + PyYAML)
+├── .streamlit/
+│   └── config.toml         # Theme palette & static serving toggle
+├── styles/
+│   └── main.css            # All custom CSS (kept separate from Python)
+├── docs/
+│   └── architecture.md     # This document
+├── static -> ../results/amplicon_flow   # Symlink (ignored by Git; zero extra disk usage)
+└── .runs/                  # Per-run logs, status.json, and config/sheet snapshots (ignored by Git)
+```
+
+Keeping `backend.py` free of Streamlit imports allows all discovery, validation, YAML editing, and log-parsing logic to be tested and reused directly from Python without starting a web server. All visual styling lives in `styles/main.css` and `.streamlit/config.toml` rather than inline in `app.py`.
+
+---
+
+## 2. Streamlit Execution Model & Session State
+
+Streamlit re-executes `app.py` from top to bottom on every user interaction. Persistent working state is held in `st.session_state`:
+
+### Sidebar Navigation (`nav_page`, `_redirect_page`)
+- The sidebar binds `st.radio(..., key="nav_page")` directly to `st.session_state["nav_page"]`. Because Streamlit owns the widget key, switching pages happens in a single clean render pass with no manual `st.rerun()`.
+- When an action inside a page needs to navigate programmatically (for example, jumping to **Monitor** immediately after clicking **Save & Start Run**), it sets `st.session_state["_redirect_page"] = "Monitor"` and calls `st.rerun()`. At the very top of `_render_sidebar()`—*before* `st.radio` is created—`_redirect_page` is popped into `nav_page`. This avoids Streamlit's widget-mutation error and prevents sidebar flicker.
+
+### Sample Sheet Editor (`sample_df`, `latest_edited_df`, `editor_version`, `fastq_lookup`)
+1. Clicking **Load Samples** (or **Load Sheet**) calls `backend.prefill_sample_rows()` / `backend.load_existing_sheet_as_rows()` and stores the resulting DataFrame in `st.session_state["sample_df"]`.
+2. `st.data_editor` displays only compact columns (`Use`, `Sample`, `Target Panel`, `ResPro DB`, optional `BED File`, `R1`, `R2`). Full absolute FASTQ paths are preserved both in hidden columns and in `st.session_state["fastq_lookup"]`.
+3. Because `st.data_editor` caches user edits under its widget `key`, programmatic updates from the **Bulk assign…** popover update `sample_df` and increment `editor_version` (`sample_editor_0` → `sample_editor_1`), cleanly resetting the editor widget to reflect the bulk edit.
+
+---
+
+## 3. Discovery, Validation & Config Management
+
+- **Fast SMB discovery:** `discover_run_folders()` lists only immediate subdirectories under `input/fastq/smb_raw_data/` sorted newest-first by `mtime`, avoiding slow recursive scans over network mounts. Subfolders (`Fastq/` and Illumina `*.csv` sheets) are inspected only for the single run currently selected.
+- **Paired Target Panels:** `discover_reference_panels()` automatically pairs matching stems between `input/reference/*.fasta` and `input/bed/*.bed` into a single dropdown choice, eliminating mismatched FASTA/BED selections. Any unpaired BED files are surfaced as a subtle note and remain selectable via the **Custom BED** toggle.
+- **Pre-launch validation:** Before writing anything, `resolve_rows_to_sheet_records()` checks:
+  - At least one sample is selected and no sample names are empty or duplicated.
+  - Every `r1`, `r2`, `reference_fasta`, optional `bed`, and optional `respro_db` exists on disk.
+  - Every BED reference name exists in its paired FASTA header (reusing `read_fasta_names` and `read_bed_names` from `pipelines/CVG_Amplicon_Flow/scripts/snakefile_helpers.py`).
+- **Comment-preserving `config.yaml` updates:** `update_config_yaml_in_place()` updates top-level keys in `input/configs/amplicon_flow/config.yaml` line-by-line rather than rewriting the file via `yaml.safe_dump`. All section headers, inline comments, and YAML string quoting (e.g. `"3"`, `"4"`, `"w"`) are preserved. All 46 parameters in `config.yaml` are exposed in the **Settings** view, plus an automatic fallback section for any future keys added to the file.
+
+---
+
+## 4. Detached Snakemake Execution & Live Monitoring
+
+### Why `run_wrapper.py` Exists
+Long-running Snakemake pipelines must not be tied to a Streamlit request thread; otherwise closing a browser tab, losing SSH, or restarting Streamlit would lose tracking or kill the workflow.
+
+- **Dry-runs (`snakemake -n`):** Executed synchronously via `subprocess.run()` in `run_snakemake_sync()` so the user gets immediate pass/fail feedback and planned job counts.
+- **Full runs:** Launched via `subprocess.Popen(..., start_new_session=True)` invoking `run_wrapper.py`, guarded by `get_active_run()` so only one workflow runs at a time.
+- **Lifecycle tracking:** `run_wrapper.py`:
+  1. Writes `workflow_ui/.runs/<run_id>/status.json` (`wrapper_pid`, `child_pid`, `status`, timestamps, command, paths) and copies the active `config.yaml` and sample sheet for provenance.
+  2. Streams combined stdout/stderr directly to `snakemake.log`.
+  3. Catches `SIGTERM`/`SIGINT` and forwards `SIGTERM` to Snakemake so `.snakemake/locks` are released cleanly on cancel.
+  4. Persists the final status (`completed`, `failed`, `cancelled`) and `exit_code` when Snakemake exits, even if nobody has the browser open.
+
+### Conditional Auto-Refresh & Rule Error Extraction
+- On the **Monitor** view, `_render_monitor_body_live()` is decorated with `@st.fragment(run_every=5)` and is invoked **only** when `get_active_run()` detects an active run. When idle, Monitor renders once with zero background polling.
+- Progress is parsed from `X of Y steps (Z%) done` lines in `snakemake.log`.
+- If a run fails, `extract_snakemake_rule_errors()` parses `Error in rule <name>:` blocks from `snakemake.log`, reads each failing rule's own `stderr` log from disk, and displays the exact error message (plus contextual hints, e.g., when `profile_with_respro` receives an empty VCF/alignment).
+
+---
+
+## 5. Clickable Reports Over a Single SSH Port
+
+Users access the app via a single SSH port forward (`ssh -N -L 8501:127.0.0.1:8501 ...`). To render `report_summary.html` with working relative links (`<sample>/<sample>.respro.html`, `<sample>/<sample>_plot.html`) without opening a second port or pushing 25+ MB HTML payloads over Streamlit's WebSocket:
+
+1. `run_ui.sh` and `.streamlit/config.toml` enable Streamlit's built-in static file server (`enableStaticServing = true`).
+2. `workflow_ui/static` is maintained as a symlink pointing directly to `results/amplicon_flow` (taking zero extra disk space).
+3. Streamlit serves any file under `results/amplicon_flow/` natively at `/app/static/<relative_path>` with `Content-Type: text/html`.
+4. The **Reports** view (and **Monitor** upon completion) embeds the report via `components.iframe("/app/static/<run>/report_summary.html")` and provides an **Open Fullscreen ↗** link button. Because the browser loads the report from a real same-origin URL, every relative link inside it resolves natively.

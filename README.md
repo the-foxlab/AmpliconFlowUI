@@ -52,3 +52,8 @@ ssh -N -L 8501:127.0.0.1:8501 pipeline_user@<server-hostname>
 ```
 
 Then open **http://localhost:8501** in any browser. Because Streamlit binds only to `127.0.0.1`, access is restricted to users authorized to SSH into `pipeline_user`.
+
+## 4. Documentation & Styling
+
+- Architecture, Streamlit state flow, detached execution, and static report serving: see [`docs/architecture.md`](docs/architecture.md).
+- Custom UI styling lives in [`styles/main.css`](styles/main.css) alongside the theme settings in [`.streamlit/config.toml`](.streamlit/config.toml).
