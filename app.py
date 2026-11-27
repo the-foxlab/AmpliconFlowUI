@@ -207,7 +207,9 @@ def _df_to_rows(df: pd.DataFrame) -> list[dict[str, Any]]:
 
 
 def _render_sidebar() -> str:
-    if "nav_page" not in st.session_state:
+    if "_redirect_page" in st.session_state:
+        st.session_state["nav_page"] = st.session_state.pop("_redirect_page")
+    elif "nav_page" not in st.session_state:
         st.session_state["nav_page"] = "New Run"
 
     with st.sidebar:
@@ -218,12 +220,9 @@ def _render_sidebar() -> str:
         selected = st.radio(
             "Navigation",
             options=NAV_ITEMS,
-            index=NAV_ITEMS.index(st.session_state["nav_page"]),
+            key="nav_page",
             label_visibility="collapsed",
         )
-        if selected != st.session_state["nav_page"]:
-            st.session_state["nav_page"] = selected
-            st.rerun()
 
         st.divider()
 
@@ -615,7 +614,7 @@ def _render_new_run_page() -> None:
                     cfg_abs = WORKSPACE_ROOT / CONFIG_REL
                     if cfg_abs.is_file():
                         shutil.copy2(cfg_abs, run_meta_dir / "config.yaml")
-                    st.session_state["nav_page"] = "Monitor"
+                    st.session_state["_redirect_page"] = "Monitor"
                     st.toast(f"Started run {run_name} ({count} samples)")
                     st.rerun()
                 except Exception as exc:
@@ -642,7 +641,6 @@ def _render_new_run_page() -> None:
 # View 2: Monitor
 # ---------------------------------------------------------------------------
 
-@st.fragment(run_every=5)
 def _render_monitor_body() -> None:
     runs = list_ui_runs()
     if not runs:
@@ -762,13 +760,21 @@ def _render_monitor_body() -> None:
                 st.code(out, language="text")
 
 
+@st.fragment(run_every=5)
+def _render_monitor_body_live() -> None:
+    _render_monitor_body()
+
+
 def _render_monitor_page() -> None:
     st.title("Monitor")
     st.markdown(
-        '<div class="page-subtitle">Live progress, rule-level error diagnostics, and run history (updates every 5 seconds).</div>',
+        '<div class="page-subtitle">Live progress, rule-level error diagnostics, and run history (auto-updates while a run is active).</div>',
         unsafe_allow_html=True,
     )
-    _render_monitor_body()
+    if get_active_run():
+        _render_monitor_body_live()
+    else:
+        _render_monitor_body()
 
 
 # ---------------------------------------------------------------------------
