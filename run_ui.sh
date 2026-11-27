@@ -16,6 +16,12 @@ WORKSPACE_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 cd "${WORKSPACE_ROOT}"
 
+# Expose results/amplicon_flow via Streamlit static serving (/app/static/...)
+# so report_summary.html and all relative sample links render and open cleanly
+# over the same SSH-forwarded port.
+mkdir -p "${WORKSPACE_ROOT}/results/amplicon_flow"
+ln -sfn "${WORKSPACE_ROOT}/results/amplicon_flow" "${SCRIPT_DIR}/static"
+
 # Ensure conda is available in PATH even under non-interactive systemd services
 # (needed both to activate the UI env and for Snakemake's --conda-frontend conda).
 if ! command -v conda >/dev/null 2>&1 && [[ -d "/opt/miniconda3/condabin" ]]; then
@@ -29,6 +35,7 @@ if [[ -x "${ENV_BIN}/streamlit" ]]; then
     --server.address 127.0.0.1 \
     --server.port "${PORT}" \
     --server.headless true \
+    --server.enableStaticServing true \
     --browser.gatherUsageStats false
 fi
 
@@ -37,4 +44,5 @@ exec conda run --no-capture-output -n "${ENV_NAME}" \
     --server.address 127.0.0.1 \
     --server.port "${PORT}" \
     --server.headless true \
+    --server.enableStaticServing true \
     --browser.gatherUsageStats false
