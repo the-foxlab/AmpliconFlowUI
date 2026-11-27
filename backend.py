@@ -1171,3 +1171,45 @@ def extract_snakemake_rule_errors(log_path: Path, max_errors: int = 5) -> list[d
 
     return errors
 
+
+def get_results_storage_summary(results_root: Path = RESULTS_ROOT) -> dict[str, Any]:
+    """Return top-level entry count and total disk size (bytes) under results/amplicon_flow."""
+    if not results_root.is_dir():
+        return {"entry_count": 0, "total_bytes": 0}
+    entries = list(results_root.iterdir())
+    total_bytes = 0
+    for p in results_root.rglob("*"):
+        if p.is_file() and not p.is_symlink():
+            try:
+                total_bytes += p.stat().st_size
+            except OSError:
+                pass
+    return {"entry_count": len(entries), "total_bytes": total_bytes}
+
+
+def clear_all_results(results_root: Path = RESULTS_ROOT) -> int:
+    """Remove all files and subdirectories inside results/amplicon_flow.
+
+    Keeps results_root itself intact so the workflow_ui/static symlink stays valid.
+    Refuses to run while a Snakemake workflow is active.
+    """
+    if get_active_run() is not None:
+        raise RuntimeError("Cannot clear results while a pipeline run is active.")
+    if not results_root.is_dir():
+        return 0
+
+    root_real = results_root.resolve()
+    removed = 0
+    for child in list(results_root.iterdir()):
+        # Guard against ever escaping results_root via symlinks.
+        if child.is_symlink() or child.is_file():
+            child.unlink()
+            removed += 1
+        elif child.is_dir():
+            child_real = child.resolve()
+            if os.path.commonpath([str(root_real), str(child_real)]) != str(root_real):
+                continue
+            shutil.rmtree(child)
+            removed += 1
+    return removed
+

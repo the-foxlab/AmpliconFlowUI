@@ -26,6 +26,7 @@ from workflow_ui.backend import (
     WORKSPACE_ROOT,
     build_snakemake_command,
     cancel_run,
+    clear_all_results,
     discover_all_beds,
     discover_existing_sample_sheets,
     discover_illumina_sheets,
@@ -37,6 +38,7 @@ from workflow_ui.backend import (
     export_curated_results_zip,
     extract_snakemake_rule_errors,
     get_active_run,
+    get_results_storage_summary,
     get_static_report_url,
     list_run_deliverables,
     list_ui_runs,
@@ -730,6 +732,52 @@ def _render_monitor_page() -> None:
 # View 3: Reports
 # ---------------------------------------------------------------------------
 
+def _format_size(num_bytes: int) -> str:
+    size = float(num_bytes)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if size < 1024.0 or unit == "TB":
+            return f"{size:.1f} {unit}" if unit != "B" else f"{int(size)} B"
+        size /= 1024.0
+    return f"{num_bytes} B"
+
+
+def _render_storage_cleanup() -> None:
+    storage = get_results_storage_summary()
+    if storage["entry_count"] == 0:
+        return
+
+    active = get_active_run()
+    st.markdown("")
+    with st.expander(
+        f"Storage & Cleanup ({storage['entry_count']} items · {_format_size(storage['total_bytes'])})",
+        expanded=False,
+    ):
+        st.caption(
+            f"Clears all run folders and files inside `{RESULTS_ROOT}`. "
+            "Input files, sample sheets, and `config.yaml` are not affected."
+        )
+        if active:
+            st.warning("Cleanup is disabled while a pipeline run is active.")
+            return
+
+        confirm = st.checkbox(
+            "I understand this permanently deletes all folders in `results/amplicon_flow`",
+            value=False,
+        )
+        if st.button(
+            "Clear All Results",
+            type="secondary",
+            disabled=not confirm,
+        ):
+            try:
+                removed = clear_all_results()
+                st.session_state.pop("prepared_zip", None)
+                st.toast(f"Cleared {removed} item(s) from results/amplicon_flow")
+                st.rerun()
+            except Exception as exc:
+                st.error(f"Could not clear results: {exc}")
+
+
 def _render_reports_page() -> None:
     st.title("Reports")
     st.markdown(
@@ -741,6 +789,7 @@ def _render_reports_page() -> None:
     if not result_dirs:
         with st.container(border=True):
             st.info("No completed reports found under `results/amplicon_flow/` yet.")
+        _render_storage_cleanup()
         return
 
     with st.container(border=True):
@@ -838,6 +887,8 @@ def _render_reports_page() -> None:
                             )
                     else:
                         st.caption(f"{label}: —")
+
+    _render_storage_cleanup()
 
 
 # ---------------------------------------------------------------------------
