@@ -16,7 +16,8 @@ workflow_ui/
 ├── .streamlit/
 │   └── config.toml         # Theme palette & static serving toggle
 ├── styles/
-│   └── main.css            # All custom CSS (kept separate from Python)
+│   ├── main.css            # All custom CSS (kept separate from Python)
+│   └── save_as_button.html # Save-As file picker button using File System Access API
 ├── docs/
 │   └── architecture.md     # This document
 ├── static -> ../results/amplicon_flow   # Symlink (ignored by Git; zero extra disk usage)

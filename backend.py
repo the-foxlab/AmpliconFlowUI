@@ -963,7 +963,7 @@ def discover_result_directories(results_root: Path = RESULTS_ROOT) -> list[dict[
 
     # Check dedicated run subdirectories first.
     for child in results_root.iterdir():
-        if not child.is_dir() or child.name in {"references", ".snakemake"}:
+        if not child.is_dir() or child.name in {"references", ".snakemake", "_ui_exports"}:
             continue
         # Only treat child as a run directory (not a sample directory) if it doesn't look like a single sample output.
         if (child / "report_summary.html").is_file() or any(
@@ -991,7 +991,7 @@ def list_run_deliverables(res_dir: Path) -> list[dict[str, Any]]:
         return rows
 
     for child in sorted(res_dir.iterdir()):
-        if not child.is_dir() or child.name in {"references", ".snakemake", "logs"}:
+        if not child.is_dir() or child.name in {"references", ".snakemake", "logs", "_ui_exports"}:
             continue
         sample = child.name
         consensus = child / f"{sample}.consensus.fasta"
@@ -1016,9 +1016,8 @@ def list_run_deliverables(res_dir: Path) -> list[dict[str, Any]]:
     return rows
 
 
-def build_curated_results_zip(res_dir: Path, include_bams: bool = False) -> bytes:
-    """Create an in-memory ZIP bundle of curated final pipeline deliverables."""
-    buf = io.BytesIO()
+def _write_curated_zip(res_dir: Path, target: io.BytesIO | Path, include_bams: bool = False) -> None:
+    """Write curated final pipeline deliverables from res_dir into a ZIP file or buffer."""
     allowed_suffixes = {
         ".html",
         ".fasta",
@@ -1032,19 +1031,45 @@ def build_curated_results_zip(res_dir: Path, include_bams: bool = False) -> byte
     if include_bams:
         allowed_suffixes.update({".bam", ".bai"})
 
-    with zipfile.ZipFile(buf, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
+    skip_dirs = {"references", "qc", "trimmed", "mapped", "_ui_exports"}
+    with zipfile.ZipFile(target, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         for path in sorted(res_dir.rglob("*")):
             if not path.is_file():
                 continue
             rel = path.relative_to(res_dir)
-            # Skip intermediate/reference index folders and hidden dirs.
-            if any(part.startswith(".") or part in {"references", "qc", "trimmed", "mapped"} for part in rel.parts):
+            if any(part.startswith(".") or part in skip_dirs for part in rel.parts):
                 continue
             if path.suffix.lower() not in allowed_suffixes:
                 continue
             zf.write(path, arcname=str(Path(res_dir.name) / rel))
 
+
+def build_curated_results_zip(res_dir: Path, include_bams: bool = False) -> bytes:
+    """Create an in-memory ZIP bundle of curated final pipeline deliverables."""
+    buf = io.BytesIO()
+    _write_curated_zip(res_dir, buf, include_bams=include_bams)
     return buf.getvalue()
+
+
+def export_curated_results_zip(res_dir: Path, include_bams: bool = False) -> tuple[Path, str, int]:
+    """Write a curated ZIP archive into results/amplicon_flow/_ui_exports for Save-As download.
+
+    Removes older temporary ZIPs in _ui_exports so only the latest prepared archive is kept.
+    Returns (zip_path, static_url, size_bytes).
+    """
+    exports_dir = RESULTS_ROOT / "_ui_exports"
+    exports_dir.mkdir(parents=True, exist_ok=True)
+    for old_zip in exports_dir.glob("*.zip"):
+        try:
+            old_zip.unlink()
+        except OSError:
+            pass
+
+    file_name = f"{sanitize_run_name(res_dir.name)}_results.zip"
+    zip_path = exports_dir / file_name
+    _write_curated_zip(res_dir, zip_path, include_bams=include_bams)
+    static_url = get_static_report_url(zip_path) or ""
+    return zip_path, static_url, zip_path.stat().st_size
 
 
 def ensure_static_results_link() -> bool:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import html
+import json
 import shutil
 import sys
 from datetime import datetime, timezone
@@ -22,7 +24,6 @@ from workflow_ui.backend import (
     RESULTS_ROOT,
     SAMPLE_SHEETS_DIR,
     WORKSPACE_ROOT,
-    build_curated_results_zip,
     build_snakemake_command,
     cancel_run,
     discover_all_beds,
@@ -33,6 +34,7 @@ from workflow_ui.backend import (
     discover_result_directories,
     discover_run_folders,
     ensure_static_results_link,
+    export_curated_results_zip,
     extract_snakemake_rule_errors,
     get_active_run,
     get_static_report_url,
@@ -61,12 +63,23 @@ st.set_page_config(
 ensure_static_results_link()
 
 STYLES_PATH = Path(__file__).resolve().parent / "styles" / "main.css"
+SAVE_AS_TEMPLATE_PATH = Path(__file__).resolve().parent / "styles" / "save_as_button.html"
 
 
 def _load_styles() -> None:
     if STYLES_PATH.is_file():
         css = STYLES_PATH.read_text(encoding="utf-8")
         st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
+
+
+def _render_save_as_button(zip_url: str, file_name: str, label: str) -> None:
+    template = SAVE_AS_TEMPLATE_PATH.read_text(encoding="utf-8")
+    rendered = (
+        template.replace("__ZIP_URL_JSON__", json.dumps(zip_url))
+        .replace("__FILE_NAME_JSON__", json.dumps(file_name))
+        .replace("__LABEL__", html.escape(label))
+    )
+    components.html(rendered, height=78, scrolling=False)
 
 
 _load_styles()
@@ -767,21 +780,22 @@ def _render_reports_page() -> None:
                 include_bams = st.checkbox("Include BAM/BAI files", value=False)
                 if st.button("Build ZIP Archive", use_container_width=True):
                     with st.spinner("Packaging results…"):
-                        zbytes = build_curated_results_zip(res_dir, include_bams=include_bams)
+                        zip_path, zip_url, size_bytes = export_curated_results_zip(
+                            res_dir, include_bams=include_bams
+                        )
                     st.session_state["prepared_zip"] = {
                         "run_name": res_dir.name,
-                        "bytes": zbytes,
+                        "file_name": zip_path.name,
+                        "zip_url": zip_url,
+                        "size_bytes": size_bytes,
                     }
                 prepared = st.session_state.get("prepared_zip")
-                if prepared and prepared["run_name"] == res_dir.name:
-                    size_mb = len(prepared["bytes"]) / (1024 * 1024)
-                    st.download_button(
-                        f"Download ZIP ({size_mb:.1f} MB)",
-                        data=prepared["bytes"],
-                        file_name=f"{res_dir.name}_results.zip",
-                        mime="application/zip",
-                        type="primary",
-                        use_container_width=True,
+                if prepared and prepared["run_name"] == res_dir.name and prepared.get("zip_url"):
+                    size_mb = prepared["size_bytes"] / (1024 * 1024)
+                    _render_save_as_button(
+                        zip_url=prepared["zip_url"],
+                        file_name=prepared["file_name"],
+                        label=f"Save ZIP As… ({size_mb:.1f} MB)",
                     )
 
     if report_url:
