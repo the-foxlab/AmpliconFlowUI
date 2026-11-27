@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Detached runner wrapper for Snakemake jobs launched from the Streamlit UI.
+
+Runs Snakemake as a child process, streams combined stdout/stderr to a log file,
+forwards SIGTERM/SIGINT cleanly so Snakemake releases its locks, and persists
+final status and exit code to status.json even if no browser is connected.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import signal
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _write_status(status_path: Path, data: dict[str, Any]) -> None:
+    tmp_path = status_path.with_suffix(".json.tmp")
+    tmp_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    tmp_path.replace(status_path)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Run Snakemake and track status.")
+    parser.add_argument("--status-file", required=True, type=Path)
+    parser.add_argument("--log-file", required=True, type=Path)
+    parser.add_argument("--cwd", required=True, type=Path)
+    parser.add_argument("command", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+
+    cmd = args.command
+    if cmd and cmd[0] == "--":
+        cmd = cmd[1:]
+    if not cmd:
+        print("No command provided to run_wrapper.py", file=sys.stderr)
+        return 2
+
+    status_path: Path = args.status_file
+    log_path: Path = args.log_file
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    status_path.parent.mkdir(parents=True, exist_ok=True)
+
+    status: dict[str, Any] = {}
+    if status_path.exists():
+        try:
+            status = json.loads(status_path.read_text(encoding="utf-8"))
+        except Exception:
+            status = {}
+
+    status.update(
+        {
+            "wrapper_pid": os.getpid(),
+            "status": "running",
+            "started_at": status.get("started_at") or _utc_now(),
+            "command": cmd,
+            "log_file": str(log_path),
+            "exit_code": None,
+            "finished_at": None,
+        }
+    )
+    _write_status(status_path, status)
+
+    cancelled = False
+    child: subprocess.Popen[str] | None = None
+
+    def _handle_stop(signum: int, _frame: Any) -> None:
+        nonlocal cancelled
+        cancelled = True
+        if child is not None and child.poll() is None:
+            try:
+                child.send_signal(signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+
+    signal.signal(signal.SIGTERM, _handle_stop)
+    signal.signal(signal.SIGINT, _handle_stop)
+
+    with log_path.open("a", encoding="utf-8", buffering=1) as log_handle:
+        log_handle.write(f"[UI Wrapper] Started at {_utc_now()}\n")
+        log_handle.write(f"[UI Wrapper] Working dir: {args.cwd}\n")
+        log_handle.write(f"[UI Wrapper] Command: {' '.join(cmd)}\n\n")
+        log_handle.flush()
+
+        child = subprocess.Popen(
+            cmd,
+            cwd=str(args.cwd),
+            stdout=log_handle,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        status["child_pid"] = child.pid
+        _write_status(status_path, status)
+
+        try:
+            exit_code = child.wait()
+        except KeyboardInterrupt:
+            cancelled = True
+            if child.poll() is None:
+                child.terminate()
+            exit_code = child.wait()
+
+        log_handle.write(f"\n[UI Wrapper] Finished at {_utc_now()} with exit code {exit_code}\n")
+        log_handle.flush()
+
+    final_state = "cancelled" if cancelled else ("completed" if exit_code == 0 else "failed")
+    status.update(
+        {
+            "status": final_state,
+            "exit_code": exit_code,
+            "finished_at": _utc_now(),
+        }
+    )
+    _write_status(status_path, status)
+    return exit_code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

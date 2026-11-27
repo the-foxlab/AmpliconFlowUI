@@ -1,0 +1,14 @@
+name: cvg_amp_flow_ui
+channels:
+  - conda-forge
+  - bioconda
+  - defaults
+dependencies:
+  # Base workflow dependencies (mirrors pipelines/CVG_Amplicon_Flow/requirements/requirements_base_env.yaml)
+  - snakemake=9.27.2
+  - pandas=2.2.3
+  - biopython=1.88
+  - python=3.11
+  # Web UI dependencies
+  - streamlit>=1.40
+  - pyyaml>=6.0
