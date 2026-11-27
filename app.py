@@ -131,6 +131,29 @@ CUSTOM_CSS = """
     overflow: hidden;
     background: #FFFFFF;
   }
+  /* Replace Streamlit's running stick-figure with a clean rotating spinner */
+  @keyframes cvg-spin {
+    to { transform: rotate(360deg); }
+  }
+  [data-testid="stStatusWidgetRunningIcon"] svg,
+  [data-testid="stStatusWidgetRunningIcon"] img {
+    display: none !important;
+  }
+  [data-testid="stStatusWidgetRunningIcon"] {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+  }
+  [data-testid="stStatusWidgetRunningIcon"]::after {
+    content: "";
+    display: inline-block;
+    width: 15px;
+    height: 15px;
+    border: 2.5px solid #CBD5E1;
+    border-top-color: #0F766E;
+    border-radius: 50%;
+    animation: cvg-spin 0.75s linear infinite;
+  }
 </style>
 """
 st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
