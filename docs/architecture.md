@@ -46,12 +46,13 @@ Streamlit re-executes `app.py` from top to bottom on every user interaction. Per
 ## 3. Discovery, Validation & Config Management
 
 - **Fast SMB discovery:** `discover_run_folders()` lists only immediate subdirectories under `input/fastq/smb_raw_data/` sorted newest-first by `mtime`, avoiding slow recursive scans over network mounts. Subfolders (`Fastq/` and Illumina `*.csv` sheets) are inspected only for the single run currently selected.
-- **Paired Target Panels:** `discover_reference_panels()` automatically pairs matching stems between `input/reference/*.fasta` and `input/bed/*.bed` into a single dropdown choice, eliminating mismatched FASTA/BED selections. Any unpaired BED files are surfaced as a subtle note and remain selectable via the **Custom BED** toggle.
+- **Paired or Separate FASTA + BED selection:** `discover_reference_panels()` pairs matching stems between `input/reference/*.fasta` and `input/bed/*.bed` by default, while **Separate FASTA & BED** mode (and the **Custom BED** table toggle) allows selecting FASTA and BED independently. `validate_fasta_bed_pair()` checks live that every chromosome/contig in the BED exists in the selected (multi)-FASTA.
+- **Synchronized Run IDs:** Each run gets a unique directory name `<base_name>__YYYYMMDD_HHMMSS` used identically in both `results/amplicon_flow/<run_id>` and `workflow_ui/.runs/<run_id>` (so rerunning the same base name with different settings never overwrites previous reports or logs). `display_run_name()` strips the suffix so the internal ID is never shown in the UI. Deleting a run in **Storage & Cleanup** removes both folders together.
 - **Pre-launch validation:** Before writing anything, `resolve_rows_to_sheet_records()` checks:
-  - At least one sample is selected and no sample names are empty or duplicated.
+  - At least one sample is selected and every sample name matches `^[A-Za-z0-9._-]+$` with no duplicates.
   - Every `r1`, `r2`, `reference_fasta`, optional `bed`, and optional `respro_db` exists on disk.
   - Every BED reference name exists in its paired FASTA header (reusing `read_fasta_names` and `read_bed_names` from `pipelines/CVG_Amplicon_Flow/scripts/snakefile_helpers.py`).
-- **Comment-preserving `config.yaml` updates:** `update_config_yaml_in_place()` updates top-level keys in `input/configs/amplicon_flow/config.yaml` line-by-line rather than rewriting the file via `yaml.safe_dump`. All section headers, inline comments, and YAML string quoting (e.g. `"3"`, `"4"`, `"w"`) are preserved. All 46 parameters in `config.yaml` are exposed in the **Settings** view, plus an automatic fallback section for any future keys added to the file.
+- **Atomic, comment-preserving `config.yaml` updates:** `update_config_yaml_in_place()` updates top-level keys in `input/configs/amplicon_flow/config.yaml` line-by-line and writes atomically via temp-file replace. All 46 parameters in `config.yaml` are exposed in the **Settings** view (all collapsed by default, and disabled while a run is active).
 
 ---
 
@@ -61,16 +62,16 @@ Streamlit re-executes `app.py` from top to bottom on every user interaction. Per
 Long-running Snakemake pipelines must not be tied to a Streamlit request thread; otherwise closing a browser tab, losing SSH, or restarting Streamlit would lose tracking or kill the workflow.
 
 - **Dry-runs (`snakemake -n`):** Executed synchronously via `subprocess.run()` in `run_snakemake_sync()` so the user gets immediate pass/fail feedback and planned job counts.
-- **Full runs:** Launched via `subprocess.Popen(..., start_new_session=True)` invoking `run_wrapper.py`, guarded by `get_active_run()` so only one workflow runs at a time.
+- **Full runs:** Launched via `subprocess.Popen(..., start_new_session=True)` invoking `run_wrapper.py`, serialized by an exclusive `fcntl.flock` lockfile (`.runs/.launch.lock`) with `wrapper_pid` written atomically to `status.json` before returning (eliminating startup and concurrent-launch races). Supports optional `--notemp`.
 - **Lifecycle tracking:** `run_wrapper.py`:
   1. Writes `workflow_ui/.runs/<run_id>/status.json` (`wrapper_pid`, `child_pid`, `status`, timestamps, command, paths) and copies the active `config.yaml` and sample sheet for provenance.
   2. Streams combined stdout/stderr directly to `snakemake.log`.
-  3. Catches `SIGTERM`/`SIGINT` and forwards `SIGTERM` to Snakemake so `.snakemake/locks` are released cleanly on cancel.
+  3. Catches `SIGTERM`/`SIGINT`, sets `status: "cancelling"`, and forwards `SIGTERM` to Snakemake so `.snakemake/locks` are released cleanly on cancel.
   4. Persists the final status (`completed`, `failed`, `cancelled`) and `exit_code` when Snakemake exits, even if nobody has the browser open.
 
 ### Conditional Auto-Refresh & Rule Error Extraction
-- On the **Monitor** view, `_render_monitor_body_live()` is decorated with `@st.fragment(run_every=5)` and is invoked **only** when `get_active_run()` detects an active run. When idle, Monitor renders once with zero background polling.
-- Progress is parsed from `X of Y steps (Z%) done` lines in `snakemake.log`.
+- On the **Monitor** view, `_render_monitor_body_live()` is decorated with `@st.fragment(run_every=5)` and is invoked **only** when `get_active_run()` detects an active run; once the run finishes, it triggers one full rerun so the sidebar returns to `IDLE` and polling stops.
+- Progress is parsed in O(1) memory from bounded head/tail chunks of `snakemake.log` (`X of Y steps (Z%) done`).
 - If a run fails, `extract_snakemake_rule_errors()` parses `Error in rule <name>:` blocks from `snakemake.log`, reads each failing rule's own `stderr` log from disk, and displays the exact error message (plus contextual hints, e.g., when `profile_with_respro` receives an empty VCF/alignment).
 
 ---

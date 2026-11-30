@@ -64,11 +64,12 @@ h3 {
   letter-spacing: 0.04em;
 }
 
-.pill-running   { background: #FEF3C7; color: #92400E; }
-.pill-completed { background: #DCFCE7; color: #166534; }
-.pill-failed    { background: #FEE2E2; color: #991B1B; }
-.pill-cancelled { background: #E2E8F0; color: #334155; }
-.pill-idle      { background: #F1F5F9; color: #475569; }
+.pill-running    { background: #FEF3C7; color: #92400E; }
+.pill-cancelling { background: #FFEDD5; color: #9A3412; }
+.pill-completed  { background: #DCFCE7; color: #166534; }
+.pill-failed     { background: #FEE2E2; color: #991B1B; }
+.pill-cancelled  { background: #E2E8F0; color: #334155; }
+.pill-idle       { background: #F1F5F9; color: #475569; }
 
 div[data-testid="stVerticalBlockBorderWrapper"] {
   background-color: #FFFFFF;

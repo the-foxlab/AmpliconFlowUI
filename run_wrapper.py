@@ -75,6 +75,11 @@ def main() -> int:
     def _handle_stop(signum: int, _frame: Any) -> None:
         nonlocal cancelled
         cancelled = True
+        status["status"] = "cancelling"
+        try:
+            _write_status(status_path, status)
+        except Exception:
+            pass
         if child is not None and child.poll() is None:
             try:
                 child.send_signal(signal.SIGTERM)

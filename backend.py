@@ -9,6 +9,7 @@ management, log parsing, and curated results bundling.
 from __future__ import annotations
 
 import csv
+import fcntl
 import io
 import json
 import os
@@ -147,6 +148,8 @@ GENERIC_FASTQ_RE = re.compile(
 SNAKEMAKE_PROGRESS_RE = re.compile(r"(\d+)\s+of\s+(\d+)\s+steps\s+\((\d+)%\)\s+done")
 SNAKEMAKE_TOTAL_JOBS_RE = re.compile(r"^\s*total\s+(\d+)\s*$", re.MULTILINE)
 VALID_RUN_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+VALID_SAMPLE_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+RUN_ID_SUFFIX_RE = re.compile(r"__\d{8}_\d{6}(?:_\d+)?$")
 
 FASTA_SUFFIXES = (".fasta", ".fa", ".fna")
 
@@ -218,6 +221,68 @@ def sanitize_run_name(name: str) -> str:
     """Sanitize a run name for safe directory and file naming."""
     cleaned = VALID_RUN_NAME_RE.sub("_", name.strip()).strip("._-")
     return cleaned or f"run_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+
+
+def display_run_name(folder_or_id: str) -> str:
+    """Strip the internal appended run ID suffix for clean UI display."""
+    cleaned = RUN_ID_SUFFIX_RE.sub("", folder_or_id.strip())
+    return cleaned or folder_or_id
+
+
+def make_run_id(base_name: str, results_root: Path = RESULTS_ROOT, ui_runs_dir: Path = UI_RUNS_DIR) -> str:
+    """Generate a unique run ID (<base_name>__YYYYMMDD_HHMMSS) shared by results and .runs."""
+    base = sanitize_run_name(display_run_name(base_name))
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    candidate = f"{base}__{stamp}"
+    counter = 1
+    while (results_root / candidate).exists() or (ui_runs_dir / candidate).exists():
+        candidate = f"{base}__{stamp}_{counter}"
+        counter += 1
+    return candidate
+
+
+def validate_fasta_bed_pair(
+    fasta_path: Path,
+    bed_path: Path | None,
+) -> tuple[bool, str, list[str], list[str]]:
+    """Validate that all chrom names in bed_path exist in fasta_path.
+
+    Returns (is_valid, message, fasta_names, unknown_bed_names).
+    """
+    if not fasta_path.is_file():
+        return False, f"Reference FASTA not found: {fasta_path.name}", [], []
+    try:
+        fasta_names = read_fasta_names(str(fasta_path))
+    except Exception as exc:
+        return False, f"Invalid FASTA `{fasta_path.name}`: {exc}", [], []
+
+    if bed_path is None:
+        return True, f"Valid FASTA ({len(fasta_names)} contig(s): {', '.join(fasta_names[:6])}" + ("…" if len(fasta_names) > 6 else "") + "); no BED file.", fasta_names, []
+
+    if not bed_path.is_file():
+        return False, f"BED file not found: {bed_path.name}", fasta_names, []
+    try:
+        bed_names = read_bed_names(str(bed_path))
+    except Exception as exc:
+        return False, f"Invalid BED `{bed_path.name}`: {exc}", fasta_names, []
+
+    if not bed_names:
+        return False, f"BED file `{bed_path.name}` contains no valid intervals.", fasta_names, []
+
+    unknown = sorted(set(bed_names) - set(fasta_names))
+    if unknown:
+        return (
+            False,
+            f"BED chrom(s) {unknown} not found in `{fasta_path.name}` (available: {fasta_names}).",
+            fasta_names,
+            unknown,
+        )
+    return (
+        True,
+        f"Valid: all {len(bed_names)} BED chrom(s) found in `{fasta_path.name}` ({', '.join(bed_names[:6])}" + ("…" if len(bed_names) > 6 else "") + ").",
+        fasta_names,
+        [],
+    )
 
 
 def discover_run_folders(fastq_root: Path = FASTQ_ROOT) -> list[RunFolderOption]:
@@ -417,6 +482,8 @@ def prefill_sample_rows(
     illumina_sheet: Path | None,
     default_panel: TargetPanel,
     default_respro_db: Path | None,
+    default_bed_override: Path | None = None,
+    use_explicit_bed: bool = False,
 ) -> tuple[list[dict[str, Any]], list[str], list[str]]:
     """Build editable UI rows from an Illumina sheet + FASTQ folder (or FASTQs only).
 
@@ -427,6 +494,11 @@ def prefill_sample_rows(
         sample_ids = read_illumina_sample_names(illumina_sheet)
     else:
         sample_ids = sorted(pairs.keys())
+
+    if use_explicit_bed:
+        bed_name = default_bed_override.name if default_bed_override else ""
+    else:
+        bed_name = default_panel.bed_path.name if default_panel.bed_path else ""
 
     rows: list[dict[str, Any]] = []
     missing_from_fastq: list[str] = []
@@ -444,7 +516,7 @@ def prefill_sample_rows(
                 "sample": sample_id,
                 "target": default_panel.name,
                 "respro_db": default_respro_db.name if default_respro_db else "",
-                "bed_override": default_panel.bed_path.name if default_panel.bed_path else "",
+                "bed_override": bed_name,
                 "r1": entry["r1"],
                 "r2": entry["r2"],
             }
@@ -533,6 +605,11 @@ def resolve_rows_to_sheet_records(
         sample = str(row.get("sample") or "").strip()
         if not sample:
             errors.append(f"Row {idx}: sample name is empty.")
+            continue
+        if not VALID_SAMPLE_NAME_RE.match(sample) or sample in {".", ".."}:
+            errors.append(
+                f"Row {idx}: invalid sample name '{sample}' (only letters, digits, '.', '_', '-' allowed)."
+            )
             continue
         if sample in seen_samples:
             errors.append(f"Duplicate sample name: '{sample}'.")
@@ -693,7 +770,10 @@ def update_config_yaml_in_place(
             new_lines[-1] += "\n"
         new_lines.append(f"{key}: {_format_val(val)}\n")
 
-    config_path.write_text("".join(new_lines), encoding="utf-8")
+    # Atomic write via temp file in same directory.
+    tmp_path = config_path.with_suffix(".yaml.tmp")
+    tmp_path.write_text("".join(new_lines), encoding="utf-8")
+    tmp_path.replace(config_path)
 
 
 def find_snakemake_executable() -> str:
@@ -711,10 +791,18 @@ def find_snakemake_executable() -> str:
     return "snakemake"
 
 
+def _write_json_atomic(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_suffix(".json.tmp")
+    tmp_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    tmp_path.replace(path)
+
+
 def build_snakemake_command(
     cores: int = 45,
     dry_run: bool = False,
     unlock: bool = False,
+    notemp: bool = False,
     snakemake_bin: str | None = None,
 ) -> list[str]:
     """Build the standard CVG_Amplicon_Flow Snakemake CLI command."""
@@ -732,6 +820,8 @@ def build_snakemake_command(
         "--conda-frontend",
         "conda",
     ]
+    if notemp:
+        cmd.append("--notemp")
     if dry_run:
         cmd.append("-n")
     if unlock:
@@ -743,10 +833,11 @@ def run_snakemake_sync(
     cores: int = 45,
     dry_run: bool = True,
     unlock: bool = False,
+    notemp: bool = False,
     timeout_sec: int = 180,
 ) -> tuple[int, str, dict[str, Any]]:
     """Run Snakemake synchronously (for dry-run or unlock) and parse summary."""
-    cmd = build_snakemake_command(cores=cores, dry_run=dry_run, unlock=unlock)
+    cmd = build_snakemake_command(cores=cores, dry_run=dry_run, unlock=unlock, notemp=notemp)
     try:
         proc = subprocess.run(
             cmd,
@@ -790,30 +881,42 @@ def _pid_is_alive(pid: int | None) -> bool:
         return True
 
 
-def parse_snakemake_progress(log_path: Path) -> dict[str, Any]:
-    """Extract latest progress metrics and tail lines from a Snakemake log."""
+def parse_snakemake_progress(
+    log_path: Path,
+    tail_bytes: int = 262144,
+    head_bytes: int = 16384,
+) -> dict[str, Any]:
+    """Extract latest progress metrics and tail lines in O(1) memory via bounded seeks."""
     if not log_path.is_file():
         return {"completed_steps": 0, "total_steps": 0, "percent": 0, "tail": ""}
 
     try:
-        text = log_path.read_text(encoding="utf-8", errors="replace")
+        file_size = log_path.stat().st_size
+        with log_path.open("rb") as fh:
+            if file_size <= tail_bytes:
+                tail_text = fh.read().decode("utf-8", errors="replace")
+                head_text = tail_text
+            else:
+                head_text = fh.read(head_bytes).decode("utf-8", errors="replace")
+                fh.seek(max(0, file_size - tail_bytes))
+                tail_text = fh.read().decode("utf-8", errors="replace")
     except OSError:
         return {"completed_steps": 0, "total_steps": 0, "percent": 0, "tail": ""}
 
     completed = 0
     total = 0
     percent = 0
-    for match in SNAKEMAKE_PROGRESS_RE.finditer(text):
+    for match in SNAKEMAKE_PROGRESS_RE.finditer(tail_text):
         completed = int(match.group(1))
         total = int(match.group(2))
         percent = int(match.group(3))
 
     if total == 0:
-        m_total = SNAKEMAKE_TOTAL_JOBS_RE.search(text)
+        m_total = SNAKEMAKE_TOTAL_JOBS_RE.search(tail_text) or SNAKEMAKE_TOTAL_JOBS_RE.search(head_text)
         if m_total:
             total = int(m_total.group(1))
 
-    lines = text.splitlines()
+    lines = tail_text.splitlines()
     tail = "\n".join(lines[-100:])
     return {
         "completed_steps": completed,
@@ -824,13 +927,15 @@ def parse_snakemake_progress(log_path: Path) -> dict[str, Any]:
     }
 
 
-def list_ui_runs() -> list[dict[str, Any]]:
+def list_ui_runs(ui_runs_dir: Path = UI_RUNS_DIR) -> list[dict[str, Any]]:
     """Return tracked UI runs sorted newest-first, reconciling live PID state."""
-    if not UI_RUNS_DIR.is_dir():
+    if not ui_runs_dir.is_dir():
         return []
 
     runs: list[dict[str, Any]] = []
-    for run_dir in UI_RUNS_DIR.iterdir():
+    for run_dir in ui_runs_dir.iterdir():
+        if not run_dir.is_dir():
+            continue
         status_file = run_dir / "status.json"
         if not status_file.is_file():
             continue
@@ -840,11 +945,14 @@ def list_ui_runs() -> list[dict[str, Any]]:
             continue
 
         # Reconcile if wrapper died unexpectedly without updating status.json.
-        if data.get("status") == "running":
+        raw_status = data.get("status")
+        if raw_status in {"running", "cancelling"}:
             alive = _pid_is_alive(data.get("wrapper_pid")) or _pid_is_alive(data.get("child_pid"))
             if not alive:
-                data["status"] = "interrupted"
+                data["status"] = "cancelled" if raw_status == "cancelling" else "interrupted"
 
+        data["run_id"] = data.get("run_id") or run_dir.name
+        data["display_name"] = display_run_name(data.get("run_name") or run_dir.name)
         data["status_file"] = str(status_file)
         data["ui_run_dir"] = str(run_dir)
         runs.append(data)
@@ -853,9 +961,9 @@ def list_ui_runs() -> list[dict[str, Any]]:
     return runs
 
 
-def get_active_run() -> dict[str, Any] | None:
-    for run in list_ui_runs():
-        if run.get("status") == "running":
+def get_active_run(ui_runs_dir: Path = UI_RUNS_DIR) -> dict[str, Any] | None:
+    for run in list_ui_runs(ui_runs_dir):
+        if run.get("status") in {"running", "cancelling"}:
             return run
     return None
 
@@ -865,74 +973,119 @@ def start_full_run(
     sample_sheet_path: Path,
     res_dir: Path,
     cores: int = 45,
+    notemp: bool = False,
+    run_id: str | None = None,
 ) -> dict[str, Any]:
-    """Launch Snakemake as a detached background process via run_wrapper.py."""
-    active = get_active_run()
-    if active is not None:
-        raise RuntimeError(
-            f"A run is already active ({active.get('run_name')}, PID {active.get('wrapper_pid')}). "
-            "Wait for it to finish or cancel it before starting another."
-        )
+    """Launch Snakemake as a detached background process via run_wrapper.py.
 
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_id = f"{sanitize_run_name(run_name)}_{timestamp}"
-    run_meta_dir = UI_RUNS_DIR / run_id
-    run_meta_dir.mkdir(parents=True, exist_ok=True)
+    Uses an exclusive file lock around active-run verification + spawn and
+    atomically records wrapper_pid before returning to avoid startup races.
+    """
+    UI_RUNS_DIR.mkdir(parents=True, exist_ok=True)
+    lock_path = UI_RUNS_DIR / ".launch.lock"
 
-    status_file = run_meta_dir / "status.json"
-    log_file = run_meta_dir / "snakemake.log"
+    with lock_path.open("a+", encoding="utf-8") as lock_file:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        try:
+            active = get_active_run()
+            if active is not None:
+                raise RuntimeError(
+                    f"A run is already active ({active.get('display_name')}, PID {active.get('wrapper_pid')}). "
+                    "Wait for it to finish or cancel it before starting another."
+                )
 
-    snakemake_cmd = build_snakemake_command(cores=cores, dry_run=False)
-    initial_status = {
-        "run_id": run_id,
-        "run_name": run_name,
-        "sample_sheet": str(sample_sheet_path),
-        "res_dir": str(res_dir),
-        "cores": cores,
-        "status": "running",
-        "started_at": datetime.now(timezone.utc).isoformat(),
-        "command": snakemake_cmd,
-        "log_file": str(log_file),
-    }
-    status_file.write_text(json.dumps(initial_status, indent=2) + "\n", encoding="utf-8")
+            resolved_run_id = run_id or res_dir.name or make_run_id(run_name)
+            base_display = display_run_name(run_name)
+            run_meta_dir = UI_RUNS_DIR / resolved_run_id
+            run_meta_dir.mkdir(parents=True, exist_ok=True)
 
-    wrapper_script = WORKSPACE_ROOT / "workflow_ui" / "run_wrapper.py"
-    wrapper_cmd = [
-        sys.executable,
-        str(wrapper_script),
-        "--status-file",
-        str(status_file),
-        "--log-file",
-        str(log_file),
-        "--cwd",
-        str(WORKSPACE_ROOT),
-        "--",
-        *snakemake_cmd,
-    ]
+            status_file = run_meta_dir / "status.json"
+            log_file = run_meta_dir / "snakemake.log"
 
-    with (run_meta_dir / "wrapper.stderr.log").open("a", encoding="utf-8") as err_handle:
-        proc = subprocess.Popen(
-            wrapper_cmd,
-            cwd=str(WORKSPACE_ROOT),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=err_handle,
-            start_new_session=True,
-        )
+            snakemake_cmd = build_snakemake_command(cores=cores, dry_run=False, notemp=notemp)
+            initial_status: dict[str, Any] = {
+                "run_id": resolved_run_id,
+                "run_name": base_display,
+                "sample_sheet": str(sample_sheet_path),
+                "res_dir": str(res_dir),
+                "cores": cores,
+                "notemp": bool(notemp),
+                "status": "running",
+                "started_at": datetime.now(timezone.utc).isoformat(),
+                "command": snakemake_cmd,
+                "log_file": str(log_file),
+            }
+            _write_json_atomic(status_file, initial_status)
 
-    initial_status["wrapper_pid"] = proc.pid
-    return initial_status
+            wrapper_script = WORKSPACE_ROOT / "workflow_ui" / "run_wrapper.py"
+            wrapper_cmd = [
+                sys.executable,
+                str(wrapper_script),
+                "--status-file",
+                str(status_file),
+                "--log-file",
+                str(log_file),
+                "--cwd",
+                str(WORKSPACE_ROOT),
+                "--",
+                *snakemake_cmd,
+            ]
+
+            with (run_meta_dir / "wrapper.stderr.log").open("a", encoding="utf-8") as err_handle:
+                proc = subprocess.Popen(
+                    wrapper_cmd,
+                    cwd=str(WORKSPACE_ROOT),
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=err_handle,
+                    start_new_session=True,
+                )
+
+            initial_status["wrapper_pid"] = proc.pid
+            _write_json_atomic(status_file, initial_status)
+            return initial_status
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
 def cancel_run(run_record: dict[str, Any]) -> bool:
-    """Send SIGTERM to the active run wrapper so Snakemake exits cleanly."""
+    """Send SIGTERM to the active run wrapper and mark status as cancelling."""
     pid = run_record.get("wrapper_pid") or run_record.get("child_pid")
     if not pid or not _pid_is_alive(pid):
         return False
+    status_file_str = run_record.get("status_file")
+    if status_file_str:
+        status_path = Path(status_file_str)
+        if status_path.is_file():
+            try:
+                cur = json.loads(status_path.read_text(encoding="utf-8"))
+                cur["status"] = "cancelling"
+                _write_json_atomic(status_path, cur)
+            except Exception:
+                pass
     try:
         os.kill(int(pid), signal.SIGTERM)
         return True
     except ProcessLookupError:
+        return False
+
+
+def _is_dedicated_run_dir(child: Path) -> bool:
+    """Return True if a directory under results/amplicon_flow represents a dedicated run folder."""
+    if not child.is_dir() or child.name in {"references", ".snakemake", "_ui_exports", "logs"}:
+        return False
+    # A direct sample directory contains `<name>.consensus.fasta` or `<name>.bam`.
+    if (child / f"{child.name}.consensus.fasta").is_file() or (child / f"{child.name}.bam").is_file():
+        return False
+    if (child / "report_summary.html").is_file() or (child / "references").is_dir():
+        return True
+    try:
+        return any(
+            (sub / f"{sub.name}.consensus.fasta").is_file() or (sub / f"{sub.name}.bam").is_file()
+            for sub in child.iterdir()
+            if sub.is_dir()
+        )
+    except OSError:
         return False
 
 
@@ -942,18 +1095,22 @@ def discover_result_directories(results_root: Path = RESULTS_ROOT) -> list[dict[
     if not results_root.is_dir():
         return found
 
-    def _summarize(path: Path, label: str) -> dict[str, Any] | None:
+    def _summarize(path: Path, display_label: str, is_legacy_root: bool = False) -> dict[str, Any] | None:
         report = path / "report_summary.html"
         sample_dirs = [
             d for d in path.iterdir()
-            if d.is_dir() and d.name not in {"references", ".snakemake", "logs"}
+            if d.is_dir()
+            and d.name not in {"references", ".snakemake", "logs", "_ui_exports"}
+            and not (is_legacy_root and _is_dedicated_run_dir(d))
             and any(d.glob("*.consensus.fasta"))
         ]
         if not report.is_file() and not sample_dirs:
             return None
         mtime = report.stat().st_mtime if report.is_file() else path.stat().st_mtime
         return {
-            "label": label,
+            "label": display_label,
+            "folder_name": path.name,
+            "is_legacy_root": is_legacy_root,
             "path": path,
             "has_report": report.is_file(),
             "report_path": report if report.is_file() else None,
@@ -963,20 +1120,13 @@ def discover_result_directories(results_root: Path = RESULTS_ROOT) -> list[dict[
 
     # Check dedicated run subdirectories first.
     for child in results_root.iterdir():
-        if not child.is_dir() or child.name in {"references", ".snakemake", "_ui_exports"}:
-            continue
-        # Only treat child as a run directory (not a sample directory) if it doesn't look like a single sample output.
-        if (child / "report_summary.html").is_file() or any(
-            (sub / f"{sub.name}.consensus.fasta").is_file()
-            for sub in child.iterdir()
-            if sub.is_dir()
-        ):
-            summary = _summarize(child, child.name)
+        if _is_dedicated_run_dir(child):
+            summary = _summarize(child, display_run_name(child.name), is_legacy_root=False)
             if summary:
                 found.append(summary)
 
     # Also check legacy top-level results/amplicon_flow directory if it has direct outputs.
-    root_summary = _summarize(results_root, "amplicon_flow (default root)")
+    root_summary = _summarize(results_root, "amplicon_flow (default root)", is_legacy_root=True)
     if root_summary:
         found.append(root_summary)
 
@@ -990,8 +1140,11 @@ def list_run_deliverables(res_dir: Path) -> list[dict[str, Any]]:
     if not res_dir.is_dir():
         return rows
 
+    is_root = res_dir.resolve() == RESULTS_ROOT.resolve()
     for child in sorted(res_dir.iterdir()):
         if not child.is_dir() or child.name in {"references", ".snakemake", "logs", "_ui_exports"}:
+            continue
+        if is_root and _is_dedicated_run_dir(child):
             continue
         sample = child.name
         consensus = child / f"{sample}.consensus.fasta"
@@ -1032,16 +1185,24 @@ def _write_curated_zip(res_dir: Path, target: io.BytesIO | Path, include_bams: b
         allowed_suffixes.update({".bam", ".bai"})
 
     skip_dirs = {"references", "qc", "trimmed", "mapped", "_ui_exports"}
+    is_root = res_dir.resolve() == RESULTS_ROOT.resolve()
+    nested_run_dirs = {
+        child.name for child in res_dir.iterdir() if is_root and _is_dedicated_run_dir(child)
+    }
+    archive_root = sanitize_run_name(display_run_name(res_dir.name))
+
     with zipfile.ZipFile(target, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
         for path in sorted(res_dir.rglob("*")):
             if not path.is_file():
                 continue
             rel = path.relative_to(res_dir)
+            if rel.parts and rel.parts[0] in nested_run_dirs:
+                continue
             if any(part.startswith(".") or part in skip_dirs for part in rel.parts):
                 continue
             if path.suffix.lower() not in allowed_suffixes:
                 continue
-            zf.write(path, arcname=str(Path(res_dir.name) / rel))
+            zf.write(path, arcname=str(Path(archive_root) / rel))
 
 
 def build_curated_results_zip(res_dir: Path, include_bams: bool = False) -> bytes:
@@ -1065,7 +1226,8 @@ def export_curated_results_zip(res_dir: Path, include_bams: bool = False) -> tup
         except OSError:
             pass
 
-    file_name = f"{sanitize_run_name(res_dir.name)}_results.zip"
+    clean_name = sanitize_run_name(display_run_name(res_dir.name))
+    file_name = f"{clean_name}_results.zip"
     zip_path = exports_dir / file_name
     _write_curated_zip(res_dir, zip_path, include_bams=include_bams)
     static_url = get_static_report_url(zip_path) or ""
@@ -1172,44 +1334,219 @@ def extract_snakemake_rule_errors(log_path: Path, max_errors: int = 5) -> list[d
     return errors
 
 
+def _dir_size_bytes(path: Path) -> int:
+    total = 0
+    if path.is_file() and not path.is_symlink():
+        try:
+            return path.stat().st_size
+        except OSError:
+            return 0
+    if not path.is_dir():
+        return 0
+    for p in path.rglob("*"):
+        if p.is_file() and not p.is_symlink():
+            try:
+                total += p.stat().st_size
+            except OSError:
+                pass
+    return total
+
+
 def get_results_storage_summary(results_root: Path = RESULTS_ROOT) -> dict[str, Any]:
     """Return top-level entry count and total disk size (bytes) under results/amplicon_flow."""
     if not results_root.is_dir():
         return {"entry_count": 0, "total_bytes": 0}
     entries = list(results_root.iterdir())
-    total_bytes = 0
-    for p in results_root.rglob("*"):
-        if p.is_file() and not p.is_symlink():
+    return {"entry_count": len(entries), "total_bytes": _dir_size_bytes(results_root)}
+
+
+def list_cleanable_runs(
+    results_root: Path = RESULTS_ROOT,
+    ui_runs_dir: Path = UI_RUNS_DIR,
+) -> list[dict[str, Any]]:
+    """List every cleanable run under results/amplicon_flow (and any orphaned .runs entries)."""
+    items: list[dict[str, Any]] = []
+    if not results_root.is_dir():
+        return items
+
+    active = get_active_run(ui_runs_dir)
+    active_run_id = active.get("run_id") if active else None
+    active_res_real = str(Path(active["res_dir"]).resolve()) if active and active.get("res_dir") else None
+
+    ui_runs_by_id = {r["run_id"]: r for r in list_ui_runs(ui_runs_dir)}
+    legacy_root_bytes = 0
+    legacy_root_entries = 0
+    legacy_mtime = 0.0
+
+    for child in results_root.iterdir():
+        if child.name == "_ui_exports":
+            continue
+        if _is_dedicated_run_dir(child):
+            child_real = str(child.resolve())
+            is_active = (child.name == active_run_id) or (child_real == active_res_real)
+            meta = ui_runs_by_id.get(child.name)
             try:
-                total_bytes += p.stat().st_size
+                mtime = (
+                    (child / "report_summary.html").stat().st_mtime
+                    if (child / "report_summary.html").is_file()
+                    else child.stat().st_mtime
+                )
+            except OSError:
+                mtime = 0.0
+            items.append(
+                {
+                    "key": child.name,
+                    "display_name": display_run_name(child.name),
+                    "is_legacy_root": False,
+                    "path": child,
+                    "size_bytes": _dir_size_bytes(child),
+                    "mtime": mtime,
+                    "has_report": (child / "report_summary.html").is_file(),
+                    "has_ui_run": meta is not None,
+                    "is_active": is_active,
+                }
+            )
+        else:
+            legacy_root_entries += 1
+            legacy_root_bytes += _dir_size_bytes(child)
+            try:
+                legacy_mtime = max(legacy_mtime, child.stat().st_mtime)
             except OSError:
                 pass
-    return {"entry_count": len(entries), "total_bytes": total_bytes}
+
+    if legacy_root_entries > 0:
+        items.append(
+            {
+                "key": "__LEGACY_ROOT__",
+                "display_name": "amplicon_flow (default root)",
+                "is_legacy_root": True,
+                "path": results_root,
+                "size_bytes": legacy_root_bytes,
+                "mtime": legacy_mtime,
+                "has_report": (results_root / "report_summary.html").is_file(),
+                "has_ui_run": False,
+                "is_active": active_res_real == str(results_root.resolve()),
+            }
+        )
+
+    items.sort(key=lambda x: x["mtime"], reverse=True)
+    return items
 
 
-def clear_all_results(results_root: Path = RESULTS_ROOT) -> int:
-    """Remove all files and subdirectories inside results/amplicon_flow.
+def _remove_matching_ui_runs(
+    folder_name: str,
+    target_res_real: str,
+    ui_runs_dir: Path = UI_RUNS_DIR,
+) -> int:
+    """Remove matching .runs/<folder_name> and any .runs entry pointing at target_res_real."""
+    if not ui_runs_dir.is_dir():
+        return 0
+    ui_real = ui_runs_dir.resolve()
+    removed = 0
+    for run_dir in list(ui_runs_dir.iterdir()):
+        if not run_dir.is_dir():
+            continue
+        matched = run_dir.name == folder_name
+        if not matched:
+            status_file = run_dir / "status.json"
+            if status_file.is_file():
+                try:
+                    data = json.loads(status_file.read_text(encoding="utf-8"))
+                    res_str = data.get("res_dir")
+                    if res_str and str(Path(res_str).resolve()) == target_res_real:
+                        matched = True
+                except Exception:
+                    pass
+        if matched:
+            run_real = run_dir.resolve()
+            if os.path.commonpath([str(ui_real), str(run_real)]) == str(ui_real):
+                shutil.rmtree(run_dir)
+                removed += 1
+    return removed
+
+
+def delete_cleanable_runs(
+    keys: list[str],
+    results_root: Path = RESULTS_ROOT,
+    ui_runs_dir: Path = UI_RUNS_DIR,
+) -> dict[str, int]:
+    """Delete selected run result folders AND their corresponding .runs folders."""
+    if get_active_run(ui_runs_dir) is not None:
+        raise RuntimeError("Cannot delete results while a pipeline run is active.")
+    if not results_root.is_dir():
+        return {"results_removed": 0, "runs_removed": 0}
+
+    root_real = results_root.resolve()
+    results_removed = 0
+    runs_removed = 0
+
+    for key in keys:
+        if key == "__LEGACY_ROOT__":
+            for child in list(results_root.iterdir()):
+                if child.name == "_ui_exports" or _is_dedicated_run_dir(child):
+                    continue
+                if child.is_symlink() or child.is_file():
+                    child.unlink()
+                    results_removed += 1
+                elif child.is_dir():
+                    child_real = child.resolve()
+                    if os.path.commonpath([str(root_real), str(child_real)]) == str(root_real):
+                        shutil.rmtree(child)
+                        results_removed += 1
+            runs_removed += _remove_matching_ui_runs("__LEGACY_ROOT__", str(root_real), ui_runs_dir)
+        else:
+            child = results_root / key
+            if not child.exists():
+                continue
+            child_real = child.resolve()
+            if os.path.commonpath([str(root_real), str(child_real)]) != str(root_real):
+                continue
+            if child.is_symlink() or child.is_file():
+                child.unlink()
+            elif child.is_dir():
+                shutil.rmtree(child)
+            results_removed += 1
+            runs_removed += _remove_matching_ui_runs(key, str(child_real), ui_runs_dir)
+
+    return {"results_removed": results_removed, "runs_removed": runs_removed}
+
+
+def clear_all_results(
+    results_root: Path = RESULTS_ROOT,
+    ui_runs_dir: Path = UI_RUNS_DIR,
+) -> dict[str, int]:
+    """Remove all files/subdirectories inside results/amplicon_flow and matching .runs folders.
 
     Keeps results_root itself intact so the workflow_ui/static symlink stays valid.
     Refuses to run while a Snakemake workflow is active.
     """
-    if get_active_run() is not None:
+    if get_active_run(ui_runs_dir) is not None:
         raise RuntimeError("Cannot clear results while a pipeline run is active.")
-    if not results_root.is_dir():
-        return 0
 
-    root_real = results_root.resolve()
-    removed = 0
-    for child in list(results_root.iterdir()):
-        # Guard against ever escaping results_root via symlinks.
-        if child.is_symlink() or child.is_file():
-            child.unlink()
-            removed += 1
-        elif child.is_dir():
-            child_real = child.resolve()
-            if os.path.commonpath([str(root_real), str(child_real)]) != str(root_real):
+    results_removed = 0
+    if results_root.is_dir():
+        root_real = results_root.resolve()
+        for child in list(results_root.iterdir()):
+            if child.is_symlink() or child.is_file():
+                child.unlink()
+                results_removed += 1
+            elif child.is_dir():
+                child_real = child.resolve()
+                if os.path.commonpath([str(root_real), str(child_real)]) != str(root_real):
+                    continue
+                shutil.rmtree(child)
+                results_removed += 1
+
+    runs_removed = 0
+    if ui_runs_dir.is_dir():
+        ui_real = ui_runs_dir.resolve()
+        for run_dir in list(ui_runs_dir.iterdir()):
+            if not run_dir.is_dir():
                 continue
-            shutil.rmtree(child)
-            removed += 1
-    return removed
+            run_real = run_dir.resolve()
+            if os.path.commonpath([str(ui_real), str(run_real)]) == str(ui_real):
+                shutil.rmtree(run_dir)
+                runs_removed += 1
+
+    return {"results_removed": results_removed, "runs_removed": runs_removed}
 
