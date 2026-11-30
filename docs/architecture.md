@@ -8,11 +8,24 @@ This document explains how the `workflow_ui` application is structured, how Stre
 
 ```text
 workflow_ui/
-├── app.py                  # Streamlit UI views & session-state orchestration
-├── backend.py              # Pure-Python workspace discovery, validation, config I/O, runner
+├── app.py                  # Thin Streamlit entrypoint & page router (~45 lines)
 ├── run_wrapper.py          # Detached subprocess supervisor for Snakemake runs
 ├── run_ui.sh               # Localhost-only launcher (creates static symlink & starts Streamlit)
 ├── environment_ui.yaml     # Conda environment (Snakemake base + Streamlit + PyYAML)
+├── core/                   # Pure-Python backend (zero Streamlit imports)
+│   ├── paths.py            # Workspace paths, run-ID naming helpers, atomic JSON writer
+│   ├── config_io.py        # CONFIG_SECTIONS schema & comment-preserving atomic config.yaml I/O
+│   ├── discovery.py        # FASTQ runs, Illumina CSVs, FASTA/BED panels, ResPro DB discovery
+│   ├── sample_sheet.py     # FASTA/BED contig validator, prefill, reload, strict CSV validation
+│   ├── runner.py           # Snakemake CLI builder, locked launch, cancel/force-stop, log parsing
+│   └── results.py          # Reports discovery, static URLs, curated ZIP export, paired cleanup
+├── views/                  # Modular Streamlit UI views
+│   ├── common.py           # Style/HTML loaders, formatters, DataFrame helpers
+│   ├── sidebar.py          # Navigation & active-run status summary
+│   ├── new_run.py          # Step 1–3: input selection, sample table, validate & launch
+│   ├── monitor.py          # Live progress, cancel/force-stop, failure diagnostics
+│   ├── reports.py          # Interactive reports, Save-As ZIP export, Storage & Cleanup
+│   └── settings.py         # Full config.yaml editor (all sections collapsed by default)
 ├── .streamlit/
 │   └── config.toml         # Theme palette & static serving toggle
 ├── styles/
@@ -21,10 +34,10 @@ workflow_ui/
 ├── docs/
 │   └── architecture.md     # This document
 ├── static -> ../results/amplicon_flow   # Symlink (ignored by Git; zero extra disk usage)
-└── .runs/                  # Per-run logs, status.json, and config/sheet snapshots (ignored by Git)
+└── .runs/                  # Per-run matching app logs & status.json (ignored by Git)
 ```
 
-Keeping `backend.py` free of Streamlit imports allows all discovery, validation, YAML editing, and log-parsing logic to be tested and reused directly from Python without starting a web server. All visual styling lives in `styles/main.css` and `.streamlit/config.toml` rather than inline in `app.py`.
+Keeping `core/` free of Streamlit imports allows all discovery, validation, YAML editing, and log-parsing logic to be tested and reused directly from Python without starting a web server. All visual styling lives in `styles/` and `.streamlit/config.toml` rather than inline in Python.
 
 ---
 

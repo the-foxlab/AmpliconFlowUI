@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Detached runner wrapper for Snakemake jobs launched from the Streamlit UI.
 
-Runs Snakemake as a child process, streams combined stdout/stderr to a log file,
-forwards SIGTERM/SIGINT cleanly so Snakemake releases its locks, and persists
-final status and exit code to status.json even if no browser is connected.
+Runs Snakemake in its own process group, streams combined stdout/stderr to a log
+file, handles graceful cancellation (SIGTERM) with automatic escalation to
+process-group termination (SIGKILL) + --unlock if Snakemake hangs or when
+SIGUSR1 (Force Stop) is received, and persists final status to status.json.
 """
 
 from __future__ import annotations
@@ -14,9 +15,12 @@ import os
 import signal
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+GRACEFUL_SHUTDOWN_TIMEOUT_SEC = 20.0
 
 
 def _utc_now() -> str:
@@ -27,6 +31,18 @@ def _write_status(status_path: Path, data: dict[str, Any]) -> None:
     tmp_path = status_path.with_suffix(".json.tmp")
     tmp_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     tmp_path.replace(status_path)
+
+
+def _kill_process_group(child: subprocess.Popen[str], sig: int) -> None:
+    try:
+        os.killpg(child.pid, sig)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        try:
+            child.send_signal(sig)
+        except ProcessLookupError:
+            pass
 
 
 def main() -> int:
@@ -70,48 +86,90 @@ def main() -> int:
     _write_status(status_path, status)
 
     cancelled = False
+    force_kill_requested = False
+    cancel_requested_at: float | None = None
     child: subprocess.Popen[str] | None = None
 
     def _handle_stop(signum: int, _frame: Any) -> None:
-        nonlocal cancelled
+        nonlocal cancelled, force_kill_requested, cancel_requested_at
+        if signum == signal.SIGUSR1 or cancelled:
+            force_kill_requested = True
         cancelled = True
+        if cancel_requested_at is None:
+            cancel_requested_at = time.monotonic()
         status["status"] = "cancelling"
         try:
             _write_status(status_path, status)
         except Exception:
             pass
         if child is not None and child.poll() is None:
-            try:
-                child.send_signal(signal.SIGTERM)
-            except ProcessLookupError:
-                pass
+            if force_kill_requested:
+                _kill_process_group(child, signal.SIGKILL)
+            else:
+                try:
+                    child.send_signal(signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
 
     signal.signal(signal.SIGTERM, _handle_stop)
     signal.signal(signal.SIGINT, _handle_stop)
+    signal.signal(signal.SIGUSR1, _handle_stop)
 
+    forced_kill = False
     with log_path.open("a", encoding="utf-8", buffering=1) as log_handle:
         log_handle.write(f"[UI Wrapper] Started at {_utc_now()}\n")
         log_handle.write(f"[UI Wrapper] Working dir: {args.cwd}\n")
         log_handle.write(f"[UI Wrapper] Command: {' '.join(cmd)}\n\n")
         log_handle.flush()
 
+        # Put Snakemake in its own process group so force-stop cleans up all child tools.
         child = subprocess.Popen(
             cmd,
             cwd=str(args.cwd),
             stdout=log_handle,
             stderr=subprocess.STDOUT,
             text=True,
+            start_new_session=True,
         )
         status["child_pid"] = child.pid
         _write_status(status_path, status)
 
-        try:
-            exit_code = child.wait()
-        except KeyboardInterrupt:
-            cancelled = True
-            if child.poll() is None:
-                child.terminate()
-            exit_code = child.wait()
+        while True:
+            rc = child.poll()
+            if rc is not None:
+                exit_code = rc
+                break
+            if cancelled and cancel_requested_at is not None:
+                elapsed = time.monotonic() - cancel_requested_at
+                if force_kill_requested or elapsed >= GRACEFUL_SHUTDOWN_TIMEOUT_SEC:
+                    forced_kill = True
+                    log_handle.write(
+                        f"\n[UI Wrapper] Escalating cancel to SIGKILL on process group {child.pid}\n"
+                    )
+                    log_handle.flush()
+                    _kill_process_group(child, signal.SIGKILL)
+                    exit_code = child.wait()
+                    break
+            time.sleep(0.4)
+
+        # If Snakemake was force-killed, unlock the working directory automatically.
+        if forced_kill and cmd:
+            unlock_cmd = [c for c in cmd if c not in {"-n", "--notemp"}]
+            if "--unlock" not in unlock_cmd:
+                unlock_cmd.append("--unlock")
+            log_handle.write("[UI Wrapper] Running snakemake --unlock after force stop...\n")
+            log_handle.flush()
+            try:
+                subprocess.run(
+                    unlock_cmd,
+                    cwd=str(args.cwd),
+                    stdout=log_handle,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    timeout=30,
+                )
+            except Exception as exc:
+                log_handle.write(f"[UI Wrapper] Auto-unlock failed: {exc}\n")
 
         log_handle.write(f"\n[UI Wrapper] Finished at {_utc_now()} with exit code {exit_code}\n")
         log_handle.flush()
