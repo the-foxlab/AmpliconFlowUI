@@ -297,7 +297,7 @@ def _render_sample_table_card(
             with st.popover("Bulk assign…", use_container_width=True):
                 filter_text = st.text_input(
                     "Sample name contains",
-                    placeholder="Blank = all rows (e.g. UL5, CMV, Jena)",
+                    placeholder="Blank = all rows (e.g. UL5, CMV, HSV)",
                     key="bulk_filter_text",
                 )
                 bulk_tag = st.selectbox(
