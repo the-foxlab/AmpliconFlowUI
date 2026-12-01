@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 import streamlit as st
@@ -12,22 +11,17 @@ import streamlit as st
 from workflow_ui.core.config_io import update_config_yaml_in_place
 from workflow_ui.core.discovery import (
     TargetPanel,
+    collect_initial_tags,
     discover_all_beds,
     discover_existing_sample_sheets,
     discover_illumina_sheets,
     discover_reference_panels,
     discover_respro_dbs,
     discover_run_folders,
+    extract_initial_tag,
     resolve_fastq_dir,
 )
-from workflow_ui.core.paths import (
-    CONFIG_REL,
-    RESULTS_ROOT,
-    SAMPLE_SHEETS_DIR,
-    WORKSPACE_ROOT,
-    display_run_name,
-    sanitize_run_name,
-)
+from workflow_ui.core.paths import display_run_name, get_paths, sanitize_run_name
 from workflow_ui.core.runner import (
     build_snakemake_command,
     get_active_run,
@@ -50,6 +44,12 @@ from workflow_ui.views.common import (
 )
 
 
+def _filter_by_tag(names: list[str], tag: str) -> list[str]:
+    if not tag or tag == "All":
+        return names
+    return [n for n in names if extract_initial_tag(n) == tag]
+
+
 def _render_source_card(
     panels: list[TargetPanel],
     panel_by_name: dict[str, TargetPanel],
@@ -60,6 +60,9 @@ def _render_source_card(
     respro_dbs: list[Path],
     db_names: list[str],
 ) -> None:
+    paths = get_paths()
+    all_tags = collect_initial_tags([*panel_names, *bed_names])
+
     with st.container(border=True):
         top_l, top_r = st.columns([3, 1.5])
         with top_l:
@@ -76,7 +79,7 @@ def _render_source_card(
         if source_mode == "Run Folder":
             run_folders = discover_run_folders()
             if not run_folders:
-                st.warning("No run folders found under `input/fastq/`.")
+                st.warning(f"No run folders found under `{paths.display_rel(paths.fastq_dir)}`.")
                 return
 
             c1, c2 = st.columns(2)
@@ -96,18 +99,30 @@ def _render_source_card(
                     format_func=lambda p: p.name if p is not None else "Scan FASTQ filenames directly",
                 )
 
-            ref_mode = st.segmented_control(
-                "Default reference selection",
-                options=["Paired (FASTA + BED)", "Separate FASTA & BED"],
-                default="Paired (FASTA + BED)",
-            ) or "Paired (FASTA + BED)"
+            m_col, t_col = st.columns([2.2, 1.2])
+            with m_col:
+                ref_mode = st.segmented_control(
+                    "Default reference selection",
+                    options=["Paired (FASTA + BED)", "Separate FASTA & BED"],
+                    default="Paired (FASTA + BED)",
+                ) or "Paired (FASTA + BED)"
+            with t_col:
+                selected_tag = st.selectbox(
+                    "Filter FASTA / BED by virus tag",
+                    options=["All", *all_tags],
+                    index=0,
+                    help="Subselect targets by prefix before the first '_' (e.g. CMV, HSV).",
+                )
+
+            filtered_panel_names = _filter_by_tag(panel_names, selected_tag) or panel_names
+            filtered_bed_names = _filter_by_tag(bed_names, selected_tag)
 
             if ref_mode == "Paired (FASTA + BED)":
-                c3, c4, c5 = st.columns([2.2, 1.8, 1.2])
+                c3, c4, c5 = st.columns([2.2, 1.7, 1.3])
                 with c3:
                     default_panel_name = st.selectbox(
                         "Default target panel (FASTA + BED)",
-                        options=panel_names,
+                        options=filtered_panel_names,
                         format_func=lambda n: panel_labels[n],
                     )
                     default_panel = panel_by_name[default_panel_name]
@@ -122,7 +137,7 @@ def _render_source_card(
                 with c5:
                     st.markdown('<div class="btn-spacer"></div>', unsafe_allow_html=True)
                     load_clicked = st.button(
-                        "Load Samples",
+                        "Prepare Sample Sheet",
                         type="primary",
                         use_container_width=True,
                         disabled=not pair_ok,
@@ -130,18 +145,18 @@ def _render_source_card(
                 if not pair_ok:
                     st.error(pair_msg)
             else:
-                c3, c4, c5, c6 = st.columns([1.8, 1.8, 1.4, 1.1])
+                c3, c4, c5, c6 = st.columns([1.7, 1.7, 1.3, 1.3])
                 with c3:
                     default_panel_name = st.selectbox(
                         "Default reference FASTA",
-                        options=panel_names,
+                        options=filtered_panel_names,
                         format_func=lambda n: panel_by_name[n].fasta_path.name,
                     )
                     default_panel = panel_by_name[default_panel_name]
                 with c4:
                     default_bed_name = st.selectbox(
                         "Default BED file",
-                        options=["", *bed_names],
+                        options=["", *filtered_bed_names],
                         format_func=lambda n: n if n else "(None — unmasked)",
                     )
                     chosen_bed_obj = bed_by_name.get(default_bed_name) if default_bed_name else None
@@ -155,7 +170,7 @@ def _render_source_card(
                 with c6:
                     st.markdown('<div class="btn-spacer"></div>', unsafe_allow_html=True)
                     load_clicked = st.button(
-                        "Load Samples",
+                        "Prepare Sample Sheet",
                         type="primary",
                         use_container_width=True,
                         disabled=not pair_ok,
@@ -189,16 +204,16 @@ def _render_source_card(
                     st.session_state["_pending_custom_bed"] = is_separate
                     st.session_state["_prev_targets"] = df["target"].tolist() if not df.empty else []
                     if rows:
-                        st.toast(f"Loaded {len(rows)} samples from {selected_run.path.name}")
+                        st.toast(f"Prepared sample sheet with {len(rows)} sample(s) from {selected_run.path.name}")
                         st.rerun()
                     else:
                         st.warning("No matching R1/R2 FASTQ pairs were found in this folder.")
                 except Exception as exc:
-                    st.error(f"Could not load samples: {exc}")
+                    st.error(f"Could not prepare sample sheet: {exc}")
         else:
             existing_sheets = discover_existing_sample_sheets()
             if not existing_sheets:
-                st.warning("No saved sample sheets found in `input/sample_sheets/amplicon_flow/`.")
+                st.warning(f"No saved sample sheets found in `{paths.display_rel(paths.sample_sheets_dir)}`.")
                 return
 
             c1, c2 = st.columns([3.5, 1.2])
@@ -258,6 +273,8 @@ def _render_sample_table_card(
         st.session_state["custom_bed_toggle"] = pending_val
         st.session_state["_prev_custom_bed"] = pending_val
 
+    all_tags = collect_initial_tags([*panel_names, *bed_names])
+
     with st.container(border=True):
         hdr_l, hdr_sel, hdr_m, hdr_r = st.columns([2.6, 1.1, 1.1, 1.1])
         with hdr_l:
@@ -283,15 +300,23 @@ def _render_sample_table_card(
                     placeholder="Blank = all rows (e.g. UL5, CMV, Jena)",
                     key="bulk_filter_text",
                 )
+                bulk_tag = st.selectbox(
+                    "Filter targets / BEDs by virus tag",
+                    options=["All", *all_tags],
+                    index=0,
+                    key="bulk_virus_tag",
+                )
+                bulk_panels = _filter_by_tag(panel_names, bulk_tag)
+                bulk_beds = _filter_by_tag(bed_names, bulk_tag)
                 bulk_target = st.selectbox(
                     "Target panel / FASTA",
-                    options=["(No change)", *panel_names],
+                    options=["(No change)", *bulk_panels],
                     format_func=lambda n: n if n == "(No change)" else panel_labels[n],
                     key="bulk_target",
                 )
                 bulk_bed = st.selectbox(
                     "BED file",
-                    options=["(Auto from target)", "(No change)", "(None)", *bed_names],
+                    options=["(Auto from target)", "(No change)", "(None)", *bulk_beds],
                     key="bulk_bed",
                 )
                 bulk_db = st.selectbox(
@@ -487,6 +512,8 @@ def _render_launch_card(
     all_beds: list[Path],
     use_bed_override: bool,
 ) -> None:
+    paths = get_paths()
+
     with st.container(border=True):
         st.markdown('<div class="step-label">Step 3</div>', unsafe_allow_html=True)
         st.markdown("#### Validate & Launch")
@@ -502,7 +529,12 @@ def _render_launch_card(
             base_run_name = sanitize_run_name(display_run_name(run_name_input))
             st.caption(f"Output base name: `{base_run_name}` (stored in a dedicated run folder)")
         with r2:
-            cores = st.slider("CPU cores", min_value=1, max_value=45, value=45)
+            cores = st.slider(
+                "CPU cores",
+                min_value=1,
+                max_value=paths.max_cores,
+                value=paths.max_cores,
+            )
             notemp = st.checkbox(
                 "Keep temporary files (`--notemp`)",
                 value=False,
@@ -527,8 +559,8 @@ def _render_launch_card(
                 return 0, "", Path(), Path(), errs
 
             run_id = get_or_create_draft_run_id(base_run_name)
-            target_res_dir = (RESULTS_ROOT / run_id).resolve()
-            target_sheet_path = (SAMPLE_SHEETS_DIR / f"{run_id}.csv").resolve()
+            target_res_dir = (paths.results_dir / run_id).resolve()
+            target_sheet_path = (paths.sample_sheets_dir / f"{run_id}.csv").resolve()
             write_sample_sheet(records, target_sheet_path)
             update_config_yaml_in_place(
                 {"sample_sheet": str(target_sheet_path), "res_dir": str(target_res_dir)}
@@ -592,9 +624,8 @@ def _render_launch_card(
                     run_meta_dir = Path(started["log_file"]).parent
                     if target_sheet_path.is_file():
                         shutil.copy2(target_sheet_path, run_meta_dir / "sample_sheet.csv")
-                    cfg_abs = WORKSPACE_ROOT / CONFIG_REL
-                    if cfg_abs.is_file():
-                        shutil.copy2(cfg_abs, run_meta_dir / "config.yaml")
+                    if paths.config_file.is_file():
+                        shutil.copy2(paths.config_file, run_meta_dir / "config.yaml")
                     st.session_state.pop("draft_run", None)
                     st.session_state["_redirect_page"] = "Monitor"
                     st.toast(f"Started run {base_run_name} ({count} samples)")
@@ -620,6 +651,7 @@ def _render_launch_card(
 
 
 def render_new_run_page() -> None:
+    paths = get_paths()
     st.title("New Run")
     st.markdown(
         '<div class="page-subtitle">Select a sequencing run, assign reference panels and ResPro databases per sample, then validate and launch.</div>',
@@ -631,7 +663,7 @@ def render_new_run_page() -> None:
     respro_dbs = discover_respro_dbs()
 
     if not panels:
-        st.error("No reference FASTA files found in `input/reference/`.")
+        st.error(f"No reference FASTA files found in `{paths.display_rel(paths.ref_dir)}`.")
         return
 
     panel_by_name = {p.name: p for p in panels}

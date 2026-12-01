@@ -65,7 +65,8 @@ Streamlit re-executes `app.py` from top to bottom on every user interaction. Per
   - At least one sample is selected and every sample name matches `^[A-Za-z0-9._-]+$` with no duplicates.
   - Every `r1`, `r2`, `reference_fasta`, optional `bed`, and optional `respro_db` exists on disk.
   - Every BED reference name exists in its paired FASTA header (reusing `read_fasta_names` and `read_bed_names` from `pipelines/CVG_Amplicon_Flow/scripts/snakefile_helpers.py`).
-- **Atomic, comment-preserving `config.yaml` updates:** `update_config_yaml_in_place()` updates top-level keys in `input/configs/amplicon_flow/config.yaml` line-by-line and writes atomically via temp-file replace. All 46 parameters in `config.yaml` are exposed in the **Settings** view (all collapsed by default, and disabled while a run is active).
+- **Atomic, workflow-driven `config.yaml` management:** `parse_workflow_config_schema()` parses sections, defaults, types (including lists), and inline comments directly from the workflow's base `config.yaml` (e.g. `pipelines/CVG_Amplicon_Flow/config.yaml`) instead of hardcoding parameter definitions. `diff_configs()` highlights any modified, newly added, or active-only keys in **Settings** with one-click sync/reset. `update_config_yaml_in_place()` updates top-level keys line-by-line and writes atomically via temp-file replace.
+- **Configurable project structure:** `core/paths.py` resolves all paths from CLI flags (`--snakefile`, `--input-dir`, `--results-dir`, etc.), `CVG_*` environment variables, or `--project-config <yaml>`, falling back to the default workspace layout.
 
 ---
 
@@ -83,7 +84,7 @@ Long-running Snakemake pipelines must not be tied to a Streamlit request thread;
   4. Persists the final status (`completed`, `failed`, `cancelled`) and `exit_code` when Snakemake exits, even if nobody has the browser open.
 
 ### Conditional Auto-Refresh & Rule Error Extraction
-- On the **Monitor** view, `_render_monitor_body_live()` is decorated with `@st.fragment(run_every=5)` and is invoked **only** when `get_active_run()` detects an active run; once the run finishes, it triggers one full rerun so the sidebar returns to `IDLE` and polling stops.
+- On the **Monitor** view, `_render_monitor_body_live()` is decorated with `@st.fragment(run_every=1)` and is invoked **only** when `get_active_run()` detects an active run; once the run finishes, it triggers one full rerun so the sidebar returns to `IDLE` and polling stops.
 - Progress is parsed in O(1) memory from bounded head/tail chunks of `snakemake.log` (`X of Y steps (Z%) done`).
 - If a run fails, `extract_snakemake_rule_errors()` parses `Error in rule <name>:` blocks from `snakemake.log`, reads each failing rule's own `stderr` log from disk, and displays the exact error message (plus contextual hints, e.g., when `profile_with_respro` receives an empty VCF/alignment).
 

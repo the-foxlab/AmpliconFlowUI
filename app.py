@@ -12,7 +12,12 @@ _WORKSPACE_ROOT = Path(__file__).resolve().parent.parent
 if str(_WORKSPACE_ROOT) not in sys.path:
     sys.path.insert(0, str(_WORKSPACE_ROOT))
 
+from workflow_ui.core.paths import configure_paths
 from workflow_ui.core.results import ensure_static_results_link
+
+configure_paths(sys.argv[1:])
+ensure_static_results_link()
+
 from workflow_ui.views.common import load_styles
 from workflow_ui.views.monitor import render_monitor_page
 from workflow_ui.views.new_run import render_new_run_page
@@ -27,7 +32,6 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-ensure_static_results_link()
 load_styles()
 
 PAGES = {

@@ -12,7 +12,7 @@ import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
 
-from workflow_ui.core.paths import RESULTS_ROOT, display_run_name, make_run_id, sanitize_run_name
+from workflow_ui.core.paths import display_run_name, get_paths, make_run_id, sanitize_run_name
 
 UI_DIR = Path(__file__).resolve().parent.parent
 STYLES_PATH = UI_DIR / "styles" / "main.css"
@@ -128,13 +128,14 @@ def df_to_rows(df: pd.DataFrame) -> list[dict[str, Any]]:
 
 def get_or_create_draft_run_id(base_name: str) -> str:
     """Reuse a draft run_id across Dry-Run -> Start for the same base_name, resetting on launch."""
+    results_root = get_paths().results_dir
     clean_base = sanitize_run_name(display_run_name(base_name))
     draft = st.session_state.get("draft_run")
     if (
         isinstance(draft, dict)
         and draft.get("base_name") == clean_base
         and draft.get("run_id")
-        and not (RESULTS_ROOT / draft["run_id"]).exists()
+        and not (results_root / draft["run_id"]).exists()
     ):
         return str(draft["run_id"])
     new_id = make_run_id(clean_base)

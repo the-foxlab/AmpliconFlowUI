@@ -6,7 +6,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from workflow_ui.core.paths import BED_DIR, FASTQ_ROOT, REF_DIR, RESPRO_DIR, SAMPLE_SHEETS_DIR
+from workflow_ui.core.paths import get_paths
 
 FASTA_SUFFIXES = (".fasta", ".fa", ".fna")
 
@@ -28,7 +28,7 @@ class TargetPanel:
 
 @dataclass(frozen=True)
 class RunFolderOption:
-    """A selectable sequencing run directory under input/fastq."""
+    """A selectable sequencing run directory under the configured FASTQ root."""
 
     label: str
     path: Path
@@ -36,18 +36,31 @@ class RunFolderOption:
     source: str
 
 
-def discover_run_folders(fastq_root: Path = FASTQ_ROOT) -> list[RunFolderOption]:
-    """List candidate run directories under input/fastq, newest first.
+def extract_initial_tag(name: str) -> str:
+    """Return the initial tag before the first '_' (e.g. 'HSV_1_UL23.bed' -> 'HSV')."""
+    stem = Path(name).stem
+    return stem.split("_", 1)[0] if "_" in stem else stem
+
+
+def collect_initial_tags(names: list[str]) -> list[str]:
+    """Return sorted unique initial tags across filenames/stems."""
+    tags = {extract_initial_tag(n) for n in names if n}
+    return sorted(tags, key=str.lower)
+
+
+def discover_run_folders(fastq_root: Path | None = None) -> list[RunFolderOption]:
+    """List candidate run directories under the configured FASTQ directory, newest first.
 
     Only lists one level inside SMB mounts to remain fast over network shares.
     """
+    root = fastq_root or get_paths().fastq_dir
     options: list[RunFolderOption] = []
-    if not fastq_root.exists():
+    if not root.exists():
         return options
 
     ignored_names = {"failed runs", "new folder", "phix", "__pycache__"}
 
-    with os.scandir(fastq_root) as top_entries:
+    with os.scandir(root) as top_entries:
         for entry in top_entries:
             if entry.name.startswith("."):
                 continue
@@ -115,25 +128,29 @@ def discover_illumina_sheets(run_dir: Path) -> list[Path]:
 
 
 def discover_reference_panels(
-    ref_dir: Path = REF_DIR,
-    bed_dir: Path = BED_DIR,
+    ref_dir: Path | None = None,
+    bed_dir: Path | None = None,
 ) -> tuple[list[TargetPanel], list[Path]]:
     """Pair reference FASTA files with matching-stem BED files.
 
     Returns (panels, orphan_beds) where orphan_beds are BED files without an
     identically named FASTA file in ref_dir.
     """
+    p = get_paths()
+    r_dir = ref_dir or p.ref_dir
+    b_dir = bed_dir or p.bed_dir
+
     beds_by_stem: dict[str, Path] = {}
-    if bed_dir.is_dir():
-        for f in sorted(bed_dir.iterdir()):
+    if b_dir.is_dir():
+        for f in sorted(b_dir.iterdir()):
             if f.is_file() and f.suffix.lower() == ".bed":
                 beds_by_stem[f.stem] = f
 
     panels: list[TargetPanel] = []
     matched_bed_stems: set[str] = set()
 
-    if ref_dir.is_dir():
-        for f in sorted(ref_dir.iterdir()):
+    if r_dir.is_dir():
+        for f in sorted(r_dir.iterdir()):
             if f.is_file() and f.suffix.lower() in FASTA_SUFFIXES:
                 bed = beds_by_stem.get(f.stem)
                 if bed is not None:
@@ -146,23 +163,26 @@ def discover_reference_panels(
     return panels, orphan_beds
 
 
-def discover_all_beds(bed_dir: Path = BED_DIR) -> list[Path]:
-    if not bed_dir.is_dir():
+def discover_all_beds(bed_dir: Path | None = None) -> list[Path]:
+    b_dir = bed_dir or get_paths().bed_dir
+    if not b_dir.is_dir():
         return []
-    return sorted(f for f in bed_dir.iterdir() if f.is_file() and f.suffix.lower() == ".bed")
+    return sorted(f for f in b_dir.iterdir() if f.is_file() and f.suffix.lower() == ".bed")
 
 
-def discover_respro_dbs(respro_dir: Path = RESPRO_DIR) -> list[Path]:
-    """List ResPro .db files available under input/respro_db."""
-    if not respro_dir.is_dir():
+def discover_respro_dbs(respro_dir: Path | None = None) -> list[Path]:
+    """List ResPro .db files available under the configured ResPro DB directory."""
+    d_dir = respro_dir or get_paths().respro_dir
+    if not d_dir.is_dir():
         return []
-    return sorted(f for f in respro_dir.iterdir() if f.is_file() and f.suffix.lower() == ".db")
+    return sorted(f for f in d_dir.iterdir() if f.is_file() and f.suffix.lower() == ".db")
 
 
-def discover_existing_sample_sheets(sheets_dir: Path = SAMPLE_SHEETS_DIR) -> list[Path]:
+def discover_existing_sample_sheets(sheets_dir: Path | None = None) -> list[Path]:
     """List saved pipeline sample sheets, newest first."""
-    if not sheets_dir.is_dir():
+    s_dir = sheets_dir or get_paths().sample_sheets_dir
+    if not s_dir.is_dir():
         return []
-    sheets = [f for f in sheets_dir.iterdir() if f.is_file() and f.suffix.lower() == ".csv"]
+    sheets = [f for f in s_dir.iterdir() if f.is_file() and f.suffix.lower() == ".csv"]
     sheets.sort(key=lambda p: p.stat().st_mtime, reverse=True)
     return sheets

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from workflow_ui.core.discovery import TargetPanel
-from workflow_ui.core.paths import VALID_SAMPLE_NAME_RE, WORKSPACE_ROOT
+from workflow_ui.core.paths import VALID_SAMPLE_NAME_RE, get_paths
 
 OUT_FIELDS = ["sample", "reference_fasta", "respro_db", "bed", "r1", "r2"]
 
@@ -20,9 +20,9 @@ GENERIC_FASTQ_RE = re.compile(
     r"^(?P<sample>.+?)[._-]R(?P<read>[12])(?:[._-][^.]*)?\.fastq\.gz$"
 )
 
-# Reuse pipeline FASTA/BED parsers for 100% consistent validation.
-_SNAKEFILE_SCRIPTS_DIR = str(WORKSPACE_ROOT / "pipelines" / "CVG_Amplicon_Flow" / "scripts")
-if _SNAKEFILE_SCRIPTS_DIR not in sys.path:
+# Reuse pipeline FASTA/BED parsers when present alongside the configured Snakefile.
+_SNAKEFILE_SCRIPTS_DIR = str(get_paths().snakefile.parent / "scripts")
+if Path(_SNAKEFILE_SCRIPTS_DIR).is_dir() and _SNAKEFILE_SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SNAKEFILE_SCRIPTS_DIR)
 
 try:

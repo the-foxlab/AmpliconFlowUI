@@ -7,7 +7,7 @@ from pathlib import Path
 import streamlit as st
 import streamlit.components.v1 as components
 
-from workflow_ui.core.paths import sanitize_run_name
+from workflow_ui.core.paths import get_paths, sanitize_run_name
 from workflow_ui.core.results import (
     clear_all_results,
     delete_cleanable_runs,
@@ -28,6 +28,8 @@ def _render_storage_cleanup() -> None:
     if storage["entry_count"] == 0 and not cleanable:
         return
 
+    paths = get_paths()
+    res_label = paths.display_rel(paths.results_dir)
     active = get_active_run()
     st.markdown("")
     with st.expander(
@@ -35,7 +37,7 @@ def _render_storage_cleanup() -> None:
         expanded=False,
     ):
         st.caption(
-            "Deleting a run removes both its results folder under `results/amplicon_flow/` "
+            f"Deleting a run removes both its results folder under `{res_label}/` "
             "and its matching app logs (`workflow_ui/.runs/`). "
             "Inputs, sample sheets, Snakemake logs, and `config.yaml` are not affected."
         )

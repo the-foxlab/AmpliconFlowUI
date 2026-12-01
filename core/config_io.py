@@ -1,146 +1,217 @@
-"""Configuration schema and comment-preserving atomic config.yaml I/O."""
+"""Dynamic workflow config.yaml schema parsing, diffing, and comment-preserving I/O."""
 
 from __future__ import annotations
 
+import json
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from workflow_ui.core.paths import CONFIG_REL, WORKSPACE_ROOT
+from workflow_ui.core.paths import get_paths
 
-# Structured metadata for every parameter in input/configs/amplicon_flow/config.yaml.
-# Any additional keys present in config.yaml are also exposed automatically in Settings.
-CONFIG_SECTIONS: list[tuple[str, list[tuple[str, str, str]]]] = [
-    (
-        "fastp — Read QC & Trimming",
-        [
-            ("fastp_min_base_quality", "Min base quality (Phred)", "Minimum Phred quality score for qualified bases."),
-            ("fastp_min_read_length", "Min read length (bp)", "Discard reads shorter than this length after trimming."),
-            ("fastp_extra", "Extra CLI flags", "Optional extra arguments passed directly to fastp."),
-        ],
-    ),
-    (
-        "BWA MEM — Alignment",
-        [
-            ("bwa_T", "Min alignment score (-T)", "Minimum score to output an alignment."),
-            ("bwa_h", "Max XA hits (-h)", "Output all alignments in XA if fewer than INT hits score >80% of max."),
-            ("bwa_mem_extra", "Extra CLI flags", "Optional extra arguments passed directly to bwa mem."),
-        ],
-    ),
-    (
-        "samtools — Post-Mapping Filtering",
-        [
-            ("samtools_filtering_post_mapping_f", "Require flags (-f)", "Require reads to have these SAM flags (e.g. '3' = properly paired)."),
-            ("samtools_filtering_post_mapping_F", "Exclude flags (-F)", "Exclude reads with these SAM flags (e.g. '4' = unmapped)."),
-            ("samtools_filtering_post_mapping_q", "Min MAPQ (-q)", "Minimum mapping quality score."),
-        ],
-    ),
-    (
-        "iVar — Primer Trimming",
-        [
-            ("ivar_min_length_after_trimming", "Min length after trim (-m)", "Minimum read length retained after primer trimming."),
-            ("ivar_trim_offset", "Primer offset (-x)", "Primer position offset."),
-            ("ivar_trim_q", "Sliding window quality (-q)", "Minimum quality threshold for sliding window to pass."),
-            ("ivar_trim_s", "Sliding window size (-s)", "Sliding window size in bases."),
-        ],
-    ),
-    (
-        "iVar — Consensus Calling",
-        [
-            ("cons_mpileup_A", "mpileup include anomalous pairs (-A)", "Include anomalous read pairs in mpileup."),
-            ("cons_mpileup_a", "mpileup output all positions (-a)", "Output all positions, including zero-coverage positions."),
-            ("cons_mpileup_d", "mpileup max depth (-d)", "Max per-file depth (0 = unlimited)."),
-            ("cons_mpileup_Q", "mpileup min base quality (-Q)", "Minimum base quality for mpileup."),
-            ("cons_ivar_min_variant_quality", "Min quality (-q)", "Minimum Phred score for consensus calling."),
-            ("cons_ivar_min_consensus_frequency", "Min consensus frequency (-t)", "Minimum base frequency threshold (0.0–1.0)."),
-            ("cons_ivar_min_depth", "Min depth (-m)", "Minimum depth required to call a consensus base."),
-        ],
-    ),
-    (
-        "iVar — Variant Calling",
-        [
-            ("ivar_variant_mpileup_A", "mpileup include anomalous pairs (-A)", "Include anomalous read pairs in mpileup."),
-            ("ivar_variant_mpileup_d", "mpileup max depth (-d)", "Max per-file depth (0 = unlimited)."),
-            ("ivar_variant_mpileup_B", "mpileup disable BAQ (-B)", "Disable per-Base Alignment Quality (BAQ) computation."),
-            ("ivar_variant_mpileup_Q", "mpileup min base quality (-Q)", "Minimum base quality for mpileup."),
-            ("ivar_variant_min_variant_quality", "Min quality (-q)", "Minimum Phred score for variant calling."),
-            ("ivar_variant_t", "Min allele frequency (-t)", "Minimum allele frequency threshold for initial calling."),
-        ],
-    ),
-    (
-        "LoFreq — Variant Filtering",
-        [
-            ("lofreq_filter_no_defaults", "Disable default filters (--no-defaults)", "Use only the explicitly configured filter thresholds."),
-            ("lofreq_filter_v", "Min coverage (-v)", "Minimum depth required to keep a variant."),
-            ("lofreq_filter_V", "Max coverage (-V)", "Maximum depth (0 = no upper limit)."),
-            ("lofreq_filter_a", "Min allele frequency (-a)", "Minimum allele frequency to pass filter."),
-            ("lofreq_filter_A", "Max allele frequency (-A)", "Maximum allele frequency (0.0 = no upper limit)."),
-        ],
-    ),
-    (
-        "bcftools — Normalization",
-        [
-            ("bcftools_normalize_check_ref", "Reference check mode (-c)", "How to handle REF mismatches (e.g. 'w' = warn, 'e' = exit, 's' = set)."),
-            ("bcftools_normalize_site_win", "Site window (-w)", "Buffer window size in bp for sorting/normalization."),
-            ("bcftools_normalize_sort", "Sort order (--sort)", "Sorting order for normalized variants (e.g. 'pos')."),
-        ],
-    ),
-    (
-        "BAMdash — Coverage & Variant Plots",
-        [
-            ("bamdash_bs", "Bin size (-bs)", "Coverage binning window size in bp."),
-            ("bamdash_coverage", "Coverage threshold (-c)", "Reference line coverage threshold in plots."),
-            ("bamdash_mapping_quality", "Min mapping quality (-q)", "Minimum MAPQ included in coverage plot."),
-            ("bamdash_static", "Export static SVG", "Also render SVG thumbnails embedded in summary report."),
-            ("bamdash_offline", "Offline Plotly JS", "Embed full Plotly JS inside each HTML plot."),
-        ],
-    ),
-    (
-        "ResPro — Resistance Profiling",
-        [
-            ("respro_min_af", "Min allele frequency (--min-af)", "Minimum allele frequency considered by ResPro."),
-            ("respro_min_depth", "Min depth (--min-depth)", "Minimum coverage depth for ResPro."),
-            ("respro_export_pdf", "Export PDF summary", "Generate PDF summary alongside HTML."),
-            ("respro_export_json", "Export JSON", "Generate JSON output alongside HTML."),
-            ("respro_export_tsv", "Export TSV", "Generate TSV output alongside HTML."),
-        ],
-    ),
-]
+PATH_KEYS = {"sample_sheet", "res_dir"}
+_KEY_LINE_RE = re.compile(r"^([A-Za-z0-9_.-]+)\s*:\s*(.*)$")
 
 
-def read_config_yaml(config_path: Path = WORKSPACE_ROOT / CONFIG_REL) -> dict[str, Any]:
-    """Read top-level key-value pairs from config.yaml."""
+@dataclass(frozen=True)
+class ConfigFieldSpec:
+    """Metadata for a single parameter parsed from the workflow's config.yaml."""
+
+    key: str
+    default: Any
+    help_text: str
+
+
+@dataclass(frozen=True)
+class ConfigSectionSpec:
+    """A logical section of parameters parsed from comment headers in workflow config.yaml."""
+
+    title: str
+    fields: list[ConfigFieldSpec]
+
+
+def read_config_yaml(config_path: Path | None = None) -> dict[str, Any]:
+    """Read top-level key-value pairs from a YAML file."""
     import yaml
 
-    with config_path.open("r", encoding="utf-8") as handle:
+    path = config_path or get_paths().config_file
+    if not path.is_file():
+        return {}
+    with path.open("r", encoding="utf-8") as handle:
         return yaml.safe_load(handle) or {}
+
+
+def _extract_inline_comment(value_and_comment: str) -> str:
+    """Extract a trailing `# comment` outside quoted strings or brackets."""
+    in_single = False
+    in_double = False
+    depth = 0
+    for idx, ch in enumerate(value_and_comment):
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif not in_single and not in_double:
+            if ch in "[{":
+                depth += 1
+            elif ch in "]}" and depth > 0:
+                depth -= 1
+            elif ch == "#" and depth == 0:
+                return value_and_comment[idx + 1 :].strip()
+    return ""
+
+
+def parse_workflow_config_schema(
+    workflow_config_path: Path | None = None,
+) -> tuple[list[ConfigSectionSpec], dict[str, Any]]:
+    """Dynamically parse sections, defaults, and inline help from the workflow's config.yaml.
+
+    Falls back to the active config file if the workflow's base config.yaml does not exist.
+    Returns (sections, defaults_dict).
+    """
+    paths = get_paths()
+    template_path = workflow_config_path or paths.workflow_config
+    if not template_path.is_file():
+        template_path = paths.config_file
+    if not template_path.is_file():
+        return [], {}
+
+    defaults = read_config_yaml(template_path)
+    raw_lines = template_path.read_text(encoding="utf-8").splitlines()
+
+    sections: list[ConfigSectionSpec] = []
+    current_title: str | None = None
+    current_fields: list[ConfigFieldSpec] = []
+    pending_comments: list[str] = []
+    seen_keys: set[str] = set()
+
+    def _flush_section() -> None:
+        nonlocal current_fields
+        if current_fields:
+            title = current_title or "General parameters"
+            sections.append(ConfigSectionSpec(title=title, fields=current_fields))
+            current_fields = []
+
+    for line in raw_lines:
+        stripped = line.strip()
+        if not stripped:
+            pending_comments = []
+            continue
+        if stripped.startswith("#"):
+            text = stripped.lstrip("#").strip()
+            if text:
+                pending_comments.append(text)
+            continue
+
+        match = _KEY_LINE_RE.match(line)
+        if not match:
+            pending_comments = []
+            continue
+
+        key = match.group(1)
+        rest = match.group(2)
+        if key in PATH_KEYS:
+            pending_comments = []
+            continue
+
+        if pending_comments:
+            new_title = pending_comments[-1]
+            if new_title != current_title:
+                _flush_section()
+                current_title = new_title
+            pending_comments = []
+
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+
+        inline_help = _extract_inline_comment(rest)
+        current_fields.append(
+            ConfigFieldSpec(
+                key=key,
+                default=defaults.get(key),
+                help_text=inline_help,
+            )
+        )
+
+    _flush_section()
+    return sections, defaults
+
+
+def diff_configs(
+    workflow_defaults: dict[str, Any],
+    active_config: dict[str, Any],
+) -> dict[str, Any]:
+    """Compare active config.yaml against the workflow's base config.yaml.
+
+    Ignores runtime path keys (`sample_sheet`, `res_dir`).
+    Returns dict with keys: `modified`, `missing_in_active`, `only_in_active`.
+    """
+    modified: dict[str, dict[str, Any]] = {}
+    missing_in_active: dict[str, Any] = {}
+    only_in_active: dict[str, Any] = {}
+
+    for key, default_val in workflow_defaults.items():
+        if key in PATH_KEYS:
+            continue
+        if key not in active_config:
+            missing_in_active[key] = default_val
+        elif active_config[key] != default_val:
+            modified[key] = {"default": default_val, "active": active_config[key]}
+
+    for key, active_val in active_config.items():
+        if key in PATH_KEYS:
+            continue
+        if key not in workflow_defaults:
+            only_in_active[key] = active_val
+
+    return {
+        "modified": modified,
+        "missing_in_active": missing_in_active,
+        "only_in_active": only_in_active,
+    }
+
+
+def _format_yaml_value(val: Any) -> str:
+    if isinstance(val, bool):
+        return "True" if val else "False"
+    if isinstance(val, (int, float)):
+        return str(val)
+    if isinstance(val, list):
+        return json.dumps(val)
+    text = str(val)
+    needs_quote = (
+        text == ""
+        or text.lower() in {"true", "false", "null", "none", "yes", "no"}
+        or bool(re.fullmatch(r"[+-]?\d+(?:\.\d+)?", text))
+        or any(ch in text for ch in (":", "#", "{", "}", "[", "]", "\n", " "))
+    )
+    if needs_quote:
+        escaped = text.replace('"', '\\"')
+        return f'"{escaped}"'
+    return text
 
 
 def update_config_yaml_in_place(
     updates: dict[str, Any],
-    config_path: Path = WORKSPACE_ROOT / CONFIG_REL,
+    config_path: Path | None = None,
+    remove_keys: set[str] | None = None,
 ) -> None:
     """Atomically update top-level keys in config.yaml while preserving comments and layout."""
-    lines = config_path.read_text(encoding="utf-8").splitlines(keepends=True)
-    remaining = dict(updates)
-    new_lines: list[str] = []
+    target = config_path or get_paths().config_file
+    if not target.is_file():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        wf_cfg = get_paths().workflow_config
+        if wf_cfg.is_file():
+            target.write_text(wf_cfg.read_text(encoding="utf-8"), encoding="utf-8")
+        else:
+            target.write_text("", encoding="utf-8")
 
-    def _format_val(val: Any) -> str:
-        if isinstance(val, bool):
-            return "True" if val else "False"
-        if isinstance(val, (int, float)):
-            return str(val)
-        text = str(val)
-        needs_quote = (
-            text == ""
-            or text.lower() in {"true", "false", "null", "none", "yes", "no"}
-            or bool(re.fullmatch(r"[+-]?\d+(?:\.\d+)?", text))
-            or any(ch in text for ch in (":", "#", "{", "}", "[", "]", "\n", " "))
-        )
-        if needs_quote:
-            escaped = text.replace('"', '\\"')
-            return f'"{escaped}"'
-        return text
+    lines = target.read_text(encoding="utf-8").splitlines(keepends=True)
+    remaining = dict(updates)
+    to_remove = set(remove_keys or set())
+    new_lines: list[str] = []
 
     for line in lines:
         stripped = line.lstrip()
@@ -148,28 +219,60 @@ def update_config_yaml_in_place(
             new_lines.append(line)
             continue
 
-        matched_key = None
-        for key in remaining:
-            if re.match(rf"^{re.escape(key)}\s*:", line):
-                matched_key = key
-                break
+        key_match = _KEY_LINE_RE.match(line)
+        key_name = key_match.group(1) if key_match else None
 
-        if matched_key is not None:
+        if key_name and key_name in to_remove and key_name not in remaining:
+            continue
+
+        if key_name and key_name in remaining:
             comment = ""
-            m_comment = re.search(r"(\s+#.*)$", line.rstrip("\r\n"))
-            if m_comment:
-                comment = m_comment.group(1)
-            val_str = _format_val(remaining.pop(matched_key))
+            inline = _extract_inline_comment(key_match.group(2) if key_match else "")
+            if inline:
+                comment = f" # {inline}"
+            val_str = _format_yaml_value(remaining.pop(key_name))
             eol = "\n" if line.endswith("\n") else ""
-            new_lines.append(f"{matched_key}: {val_str}{comment}{eol}")
+            new_lines.append(f"{key_name}: {val_str}{comment}{eol}")
         else:
             new_lines.append(line)
 
     for key, val in remaining.items():
         if new_lines and not new_lines[-1].endswith("\n"):
             new_lines[-1] += "\n"
-        new_lines.append(f"{key}: {_format_val(val)}\n")
+        new_lines.append(f"{key}: {_format_yaml_value(val)}\n")
 
-    tmp_path = config_path.with_suffix(".yaml.tmp")
+    tmp_path = target.with_suffix(".yaml.tmp")
     tmp_path.write_text("".join(new_lines), encoding="utf-8")
-    tmp_path.replace(config_path)
+    tmp_path.replace(target)
+
+
+def sync_config_with_workflow_defaults(
+    config_path: Path | None = None,
+    workflow_config_path: Path | None = None,
+    reset_all: bool = False,
+    prune_removed: bool = False,
+) -> dict[str, int]:
+    """Sync active config.yaml with workflow defaults while preserving sample_sheet and res_dir."""
+    paths = get_paths()
+    target = config_path or paths.config_file
+    wf_path = workflow_config_path or paths.workflow_config
+    if not wf_path.is_file():
+        return {"updated": 0, "removed": 0}
+
+    active = read_config_yaml(target)
+    wf_defaults = read_config_yaml(wf_path)
+    diff = diff_configs(wf_defaults, active)
+
+    updates: dict[str, Any] = {}
+    if reset_all:
+        for k, v in wf_defaults.items():
+            if k not in PATH_KEYS:
+                updates[k] = v
+    else:
+        for k, v in diff["missing_in_active"].items():
+            updates[k] = v
+
+    remove_keys = set(diff["only_in_active"].keys()) if (prune_removed or reset_all) else set()
+    if updates or remove_keys:
+        update_config_yaml_in_place(updates, config_path=target, remove_keys=remove_keys)
+    return {"updated": len(updates), "removed": len(remove_keys)}

@@ -156,7 +156,7 @@ def _render_monitor_body() -> None:
                 st.code(out, language="text")
 
 
-@st.fragment(run_every=5)
+@st.fragment(run_every=1)
 def _render_monitor_body_live() -> None:
     if get_active_run() is None:
         st.rerun()
@@ -166,7 +166,7 @@ def _render_monitor_body_live() -> None:
 def render_monitor_page() -> None:
     st.title("Monitor")
     st.markdown(
-        '<div class="page-subtitle">Live progress, rule-level error diagnostics, and run history (auto-updates while a run is active).</div>',
+        '<div class="page-subtitle">Live progress, rule-level error diagnostics, and run history (auto-updates every second while a run is active).</div>',
         unsafe_allow_html=True,
     )
     if get_active_run():

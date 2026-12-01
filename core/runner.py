@@ -15,11 +15,9 @@ from pathlib import Path
 from typing import Any
 
 from workflow_ui.core.paths import (
-    CONFIG_REL,
-    SNAKEFILE_REL,
-    UI_RUNS_DIR,
-    WORKSPACE_ROOT,
+    UI_DIR,
     display_run_name,
+    get_paths,
     make_run_id,
     write_json_atomic,
 )
@@ -50,14 +48,15 @@ def build_snakemake_command(
     notemp: bool = False,
     snakemake_bin: str | None = None,
 ) -> list[str]:
-    """Build the standard CVG_Amplicon_Flow Snakemake CLI command."""
+    """Build the Snakemake CLI command using the configured Snakefile and config.yaml."""
+    paths = get_paths()
     exe = snakemake_bin or find_snakemake_executable()
     cmd = [
         exe,
         "-s",
-        str(SNAKEFILE_REL),
+        paths.display_rel(paths.snakefile),
         "--configfile",
-        str(CONFIG_REL),
+        paths.display_rel(paths.config_file),
         "--cores",
         str(cores),
         "--use-conda",
@@ -82,11 +81,12 @@ def run_snakemake_sync(
     timeout_sec: int = 180,
 ) -> tuple[int, str, dict[str, Any]]:
     """Run Snakemake synchronously (for dry-run or unlock) and parse summary."""
+    paths = get_paths()
     cmd = build_snakemake_command(cores=cores, dry_run=dry_run, unlock=unlock, notemp=notemp)
     try:
         proc = subprocess.run(
             cmd,
-            cwd=str(WORKSPACE_ROOT),
+            cwd=str(paths.workspace_root),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -184,13 +184,14 @@ def parse_snakemake_progress(
     }
 
 
-def list_ui_runs(ui_runs_dir: Path = UI_RUNS_DIR) -> list[dict[str, Any]]:
+def list_ui_runs(ui_runs_dir: Path | None = None) -> list[dict[str, Any]]:
     """Return tracked app runs sorted newest-first, reconciling live PID state."""
-    if not ui_runs_dir.is_dir():
+    runs_dir = ui_runs_dir or get_paths().ui_runs_dir
+    if not runs_dir.is_dir():
         return []
 
     runs: list[dict[str, Any]] = []
-    for run_dir in ui_runs_dir.iterdir():
+    for run_dir in runs_dir.iterdir():
         if not run_dir.is_dir():
             continue
         status_file = run_dir / "status.json"
@@ -217,7 +218,7 @@ def list_ui_runs(ui_runs_dir: Path = UI_RUNS_DIR) -> list[dict[str, Any]]:
     return runs
 
 
-def get_active_run(ui_runs_dir: Path = UI_RUNS_DIR) -> dict[str, Any] | None:
+def get_active_run(ui_runs_dir: Path | None = None) -> dict[str, Any] | None:
     for run in list_ui_runs(ui_runs_dir):
         if run.get("status") in {"running", "cancelling"}:
             return run
@@ -237,13 +238,15 @@ def start_full_run(
     Uses an exclusive file lock around active-run verification + spawn and
     atomically records wrapper_pid before returning to avoid startup races.
     """
-    UI_RUNS_DIR.mkdir(parents=True, exist_ok=True)
-    lock_path = UI_RUNS_DIR / ".launch.lock"
+    paths = get_paths()
+    runs_dir = paths.ui_runs_dir
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = runs_dir / ".launch.lock"
 
     with lock_path.open("a+", encoding="utf-8") as lock_file:
         fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
         try:
-            active = get_active_run()
+            active = get_active_run(runs_dir)
             if active is not None:
                 raise RuntimeError(
                     f"A run is already active ({active.get('display_name')}, PID {active.get('wrapper_pid')}). "
@@ -252,7 +255,7 @@ def start_full_run(
 
             resolved_run_id = run_id or res_dir.name or make_run_id(run_name)
             base_display = display_run_name(run_name)
-            run_meta_dir = UI_RUNS_DIR / resolved_run_id
+            run_meta_dir = runs_dir / resolved_run_id
             run_meta_dir.mkdir(parents=True, exist_ok=True)
 
             status_file = run_meta_dir / "status.json"
@@ -273,7 +276,7 @@ def start_full_run(
             }
             write_json_atomic(status_file, initial_status)
 
-            wrapper_script = WORKSPACE_ROOT / "workflow_ui" / "run_wrapper.py"
+            wrapper_script = UI_DIR / "run_wrapper.py"
             wrapper_cmd = [
                 sys.executable,
                 str(wrapper_script),
@@ -282,7 +285,7 @@ def start_full_run(
                 "--log-file",
                 str(log_file),
                 "--cwd",
-                str(WORKSPACE_ROOT),
+                str(paths.workspace_root),
                 "--",
                 *snakemake_cmd,
             ]
@@ -290,7 +293,7 @@ def start_full_run(
             with (run_meta_dir / "wrapper.stderr.log").open("a", encoding="utf-8") as err_handle:
                 proc = subprocess.Popen(
                     wrapper_cmd,
-                    cwd=str(WORKSPACE_ROOT),
+                    cwd=str(paths.workspace_root),
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.DEVNULL,
                     stderr=err_handle,
@@ -392,7 +395,7 @@ def extract_snakemake_rule_errors(log_path: Path, max_errors: int = 5) -> list[d
             if chosen:
                 p = Path(chosen)
                 if not p.is_absolute():
-                    p = WORKSPACE_ROOT / p
+                    p = get_paths().workspace_root / p
                 stderr_path = str(p)
                 if p.is_file():
                     try:

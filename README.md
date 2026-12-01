@@ -18,6 +18,18 @@ Run bound strictly to `127.0.0.1` (default port `8501`, or pass any free port):
 ./workflow_ui/run_ui.sh 8501
 ```
 
+### Optional: Custom Project Structure at Startup
+All paths default to the standard workspace layout (`pipelines/CVG_Amplicon_Flow/Snakefile`, `input/`, `results/amplicon_flow/`). You can override them at startup via CLI flags, `CVG_*` environment variables, or `--project-config <yaml>`:
+
+```bash
+./workflow_ui/run_ui.sh 8501 \
+  --snakefile /path/to/Snakefile \
+  --input-dir /path/to/input \
+  --results-dir /path/to/results
+```
+
+Supported flags (and matching env vars): `--workspace-root` (`CVG_WORKSPACE_ROOT`), `--snakefile` (`CVG_SNAKEFILE`), `--workflow-config` (`CVG_WORKFLOW_CONFIG`), `--input-dir` (`CVG_INPUT_DIR`), `--fastq-dir` (`CVG_FASTQ_DIR`), `--ref-dir` (`CVG_REF_DIR`), `--bed-dir` (`CVG_BED_DIR`), `--respro-dir` (`CVG_RESPRO_DIR`), `--sample-sheets-dir` (`CVG_SAMPLE_SHEETS_DIR`), `--config-file` (`CVG_CONFIG_FILE`), `--results-dir` (`CVG_RESULTS_DIR`), `--max-cores` (`CVG_MAX_CORES`), `--project-config` (`CVG_PROJECT_CONFIG`).
+
 To keep it running permanently in the background under `pipeline_user`, you can run it inside `tmux` or set up a user-level systemd service (`~/.config/systemd/user/cvg-amplicon-ui.service`):
 
 ```ini
