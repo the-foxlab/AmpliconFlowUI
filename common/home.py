@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import streamlit as st
 
-from WorkflowHub.common.assets import load_svg_icon
-
 RESISTANCE_PROFILER_URL = "https://resistanceprofiler.uniklinik-freiburg.de/"
 
 
@@ -13,8 +11,8 @@ def _open_app(app_id: str) -> None:
     st.session_state["active_app"] = app_id
 
 
-def _hide_sidebar_on_home() -> None:
-    """Keep the hub start page uncluttered with no sidebar."""
+def _apply_home_canvas() -> None:
+    """Hide sidebar and apply a soft ambient backdrop for the frosted-glass hub tiles."""
     st.markdown(
         """
         <style>
@@ -23,9 +21,22 @@ def _hide_sidebar_on_home() -> None:
           [data-testid="collapsedControl"] {
             display: none !important;
           }
+          .stApp,
+          [data-testid="stAppViewContainer"] {
+            background:
+              radial-gradient(ellipse 60% 50% at 15% 15%, rgba(15, 118, 110, 0.14) 0%, transparent 65%),
+              radial-gradient(ellipse 55% 50% at 85% 20%, rgba(14, 165, 233, 0.13) 0%, transparent 65%),
+              radial-gradient(ellipse 65% 50% at 50% 92%, rgba(20, 184, 166, 0.10) 0%, transparent 65%),
+              linear-gradient(160deg, #EBF1F6 0%, #E4ECF3 50%, #E9F2F2 100%) !important;
+          }
+          [data-testid="stMain"],
+          [data-testid="stHeader"] {
+            background: transparent !important;
+          }
           .block-container {
-            max-width: 1040px !important;
-            padding-top: 3.75rem !important;
+            max-width: 1060px !important;
+            padding-top: 6rem !important;
+            padding-bottom: 4rem !important;
           }
         </style>
         """,
@@ -34,8 +45,8 @@ def _hide_sidebar_on_home() -> None:
 
 
 def render_home_page() -> None:
-    """Render the CVG Workflow Hub start page with minimal app selector tiles."""
-    _hide_sidebar_on_home()
+    """Render the CVG Workflow Hub start page with centered frosted-glass tiles."""
+    _apply_home_canvas()
 
     st.markdown(
         """
@@ -52,10 +63,9 @@ def render_home_page() -> None:
     with col_amp:
         with st.container(key="hub_tile_amplicon_flow"):
             st.markdown(
-                f"""
+                """
                 <div class="hub-tile-face">
-                  <div class="hub-icon hub-icon-teal">{load_svg_icon("amplicon")}</div>
-                  <div class="hub-card-title">AmpliconFlow</div>
+                  <div class="hub-card-title">AMPLICONFLOW</div>
                 </div>
                 """,
                 unsafe_allow_html=True,
@@ -85,8 +95,7 @@ def render_home_page() -> None:
                    rel="noopener noreferrer"
                    aria-label="Open ResistanceProfiler Online in a new tab"></a>
                 <div class="hub-tile-face">
-                  <div class="hub-icon hub-icon-teal">{load_svg_icon("resistance_profiler")}</div>
-                  <div class="hub-card-title">ResistanceProfiler Online <span class="hub-ext-arrow">↗</span></div>
+                  <div class="hub-card-title">RESISTANCEPROFILER<br>ONLINE <span class="hub-ext-arrow">↗</span></div>
                 </div>
                 """,
                 unsafe_allow_html=True,
@@ -107,10 +116,9 @@ def render_home_page() -> None:
     with col_sheet:
         with st.container(key="hub_tile_sample_sheet_generator"):
             st.markdown(
-                f"""
+                """
                 <div class="hub-tile-face hub-tile-face-disabled" aria-disabled="true">
-                  <div class="hub-icon hub-icon-muted">{load_svg_icon("sample_sheet")}</div>
-                  <div class="hub-card-title hub-card-title-muted">Illumina Sample Sheet Generator</div>
+                  <div class="hub-card-title hub-card-title-muted">ILLUMINA SAMPLE<br>SHEET GENERATOR</div>
                 </div>
                 """,
                 unsafe_allow_html=True,

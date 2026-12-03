@@ -1,4 +1,4 @@
-"""Sample sheet prefill, reload, FASTA/BED contig validation, and CSV writing."""
+"""Run sample sheet prefill, reload, FASTA/BED contig validation, and CSV writing."""
 
 from __future__ import annotations
 

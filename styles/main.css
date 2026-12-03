@@ -386,19 +386,20 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
 }
 
 /* ==========================================================================
-   CVG Workflow Hub Start Home Page
+   CVG Workflow Hub Start Home Page (Centered Frosted Glass Tiles)
    ========================================================================== */
 
 .hub-hero {
-  margin-bottom: 2.25rem;
+  text-align: center;
+  margin-bottom: 3rem;
 }
 
 .hub-title {
-  font-size: 2.05rem !important;
+  font-size: 2.25rem !important;
   font-weight: 700 !important;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.03em;
   color: #0F172A;
-  margin: 0 0 0.35rem 0 !important;
+  margin: 0 0 0.4rem 0 !important;
 }
 
 .hub-subtitle {
@@ -408,46 +409,77 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
   line-height: 1.5;
 }
 
-/* Shared hub tile geometry */
+/* Shared fixed-height frosted-glass tile geometry (all 3 tiles identical size) */
 [class*="st-key-hub_tile_"] {
   position: relative !important;
-  border-radius: 16px;
-  min-height: 196px;
-  padding: 1.75rem 1.5rem;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: center;
+  border-radius: 20px;
+  height: 188px !important;
+  min-height: 188px !important;
+  padding: 0 !important;
+  gap: 0 !important;
   overflow: visible;
 }
 
-[class*="st-key-hub_tile_"] [data-testid="stVerticalBlock"],
-[class*="st-key-hub_tile_"] [data-testid="stElementContainer"] {
+[class*="st-key-hub_tile_"] [data-testid="stVerticalBlock"] {
   position: static !important;
+  gap: 0 !important;
 }
 
-/* Interactive hub tiles (whole card clickable) */
+[class*="st-key-hub_tile_"] [data-testid="stElementContainer"] {
+  position: static !important;
+  margin: 0 !important;
+}
+
+/* Interactive frosted-glass tiles (whole tile clickable) */
 .st-key-hub_tile_amplicon_flow,
 .st-key-hub_tile_resistance_profiler {
-  background: #FFFFFF;
-  border: 1px solid #E2E8F0;
-  border-top: 3.5px solid #0F766E;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 6px 18px rgba(15, 23, 42, 0.03);
-  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.76) 0%, rgba(255, 255, 255, 0.56) 100%);
+  backdrop-filter: blur(22px) saturate(170%);
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow:
+    0 8px 26px rgba(15, 23, 42, 0.065),
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  transition:
+    background 0.22s ease,
+    border-color 0.22s ease,
+    box-shadow 0.22s ease,
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
   cursor: pointer;
 }
 
 .st-key-hub_tile_amplicon_flow:hover,
 .st-key-hub_tile_resistance_profiler:hover {
-  border-color: #0F766E;
-  box-shadow: 0 10px 26px rgba(15, 118, 110, 0.12);
-  transform: translateY(-2px);
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.94) 0%, rgba(240, 253, 250, 0.85) 100%);
+  border-color: rgba(15, 118, 110, 0.5);
+  box-shadow:
+    0 18px 38px rgba(15, 118, 110, 0.14),
+    0 4px 12px rgba(15, 23, 42, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+  transform: translateY(-4px);
+}
+
+.st-key-hub_tile_amplicon_flow:hover .hub-card-title,
+.st-key-hub_tile_resistance_profiler:hover .hub-card-title {
+  color: #0F766E;
+}
+
+.st-key-hub_tile_amplicon_flow:hover .hub-ext-arrow,
+.st-key-hub_tile_resistance_profiler:hover .hub-ext-arrow {
+  color: #0F766E;
+  opacity: 0.9;
+}
+
+.st-key-hub_tile_amplicon_flow:active,
+.st-key-hub_tile_resistance_profiler:active {
+  transform: translateY(-1px) scale(0.992);
 }
 
 .st-key-hub_tile_amplicon_flow:has(button:focus-visible),
 .st-key-hub_tile_resistance_profiler:has(a:focus-visible) {
   outline: 2px solid #0F766E;
-  outline-offset: 2px;
+  outline-offset: 3px;
 }
 
 /* Full-tile external link overlay (opens in new tab) */
@@ -455,16 +487,9 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
   position: absolute;
   inset: 0;
   z-index: 2;
-  border-radius: 16px;
+  border-radius: 20px;
   cursor: pointer;
   text-decoration: none;
-}
-
-.hub-ext-arrow {
-  font-size: 0.88rem;
-  font-weight: 500;
-  color: #64748B;
-  margin-left: 0.15rem;
 }
 
 /* Full-tile invisible overlay button */
@@ -490,93 +515,94 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
   border: none !important;
 }
 
-/* Non-clickable boilerplate tile */
+/* Muted frosted-glass boilerplate tile (non-clickable, same coherent silhouette) */
 .st-key-hub_tile_sample_sheet_generator {
-  background: #FBFCFD;
-  border: 1px dashed #CBD5E1;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.46) 0%, rgba(241, 245, 249, 0.36) 100%);
+  backdrop-filter: blur(14px) saturate(130%);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  box-shadow:
+    0 4px 14px rgba(15, 23, 42, 0.035),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
   cursor: default;
-  opacity: 0.9;
 }
 
-/* Minimal centered visual content inside each tile */
+/* True dead-center overlay layer immune to Streamlit flex spacing */
 .hub-tile-face {
+  position: absolute;
+  inset: 0;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
   text-align: center;
-  gap: 0.95rem;
+  padding: 1.5rem 2rem;
   user-select: none;
   pointer-events: none;
 }
 
-.hub-icon {
-  width: 52px;
-  height: 52px;
-  border-radius: 13px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.hub-icon svg {
-  width: 24px;
-  height: 24px;
-  display: block;
-}
-
-.hub-icon-teal {
-  background: linear-gradient(135deg, #F0FDFA 0%, #CCFBF1 100%);
-  border: 1px solid #99F6E4;
-  color: #0F766E;
-}
-
-.hub-icon-muted {
-  background: #F1F5F9;
-  border: 1px solid #E2E8F0;
-  color: #94A3B8;
-}
-
 .hub-card-title {
-  font-size: 1.15rem;
-  font-weight: 680;
-  letter-spacing: -0.015em;
+  font-size: 1.06rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
   color: #0F172A;
-  line-height: 1.3;
+  line-height: 1.5;
+  white-space: nowrap;
+  transition: color 0.2s ease;
 }
 
 .hub-card-title-muted {
-  color: #64748B;
+  color: #94A3B8;
 }
 
-/* Subtle (i) info popover button anchored top-right inside each tile */
+.hub-ext-arrow {
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: #64748B;
+  opacity: 0.65;
+  margin-left: 0.1rem;
+  vertical-align: 0.08em;
+  transition: color 0.2s ease, opacity 0.2s ease;
+}
+
+/* Subtle circular (i) info button anchored top-right (chevron hidden) */
 [class*="st-key-info_"] {
   position: absolute !important;
-  top: 10px !important;
-  right: 10px !important;
+  top: 12px !important;
+  right: 12px !important;
   width: auto !important;
   z-index: 5 !important;
   margin: 0 !important;
 }
 
 [class*="st-key-info_"] [data-testid="stPopoverButton"] {
-  min-height: 30px !important;
-  min-width: 30px !important;
-  width: 30px !important;
-  height: 30px !important;
+  min-height: 28px !important;
+  min-width: 28px !important;
+  width: 28px !important;
+  height: 28px !important;
   padding: 0 !important;
   border-radius: 999px !important;
   color: #94A3B8 !important;
-  background: transparent !important;
-  border: 1px solid transparent !important;
+  background: rgba(255, 255, 255, 0.5) !important;
+  border: 1px solid rgba(148, 163, 184, 0.22) !important;
   box-shadow: none !important;
-  transition: color 0.15s ease, background-color 0.15s ease;
+  transition: color 0.16s ease, background-color 0.16s ease, border-color 0.16s ease;
 }
 
 [class*="st-key-info_"] [data-testid="stPopoverButton"]:hover {
   color: #0F766E !important;
-  background: #F0FDFA !important;
+  background: rgba(240, 253, 250, 0.95) !important;
+  border-color: rgba(15, 118, 110, 0.3) !important;
+}
+
+[class*="st-key-info_"] [data-testid="stPopoverButton"] > div {
+  margin-right: 0 !important;
+  gap: 0 !important;
+  justify-content: center !important;
+}
+
+[class*="st-key-info_"] [data-testid="stPopoverButton"] > div > div[aria-hidden="true"] {
+  display: none !important;
 }
 
 /* ==========================================================================
