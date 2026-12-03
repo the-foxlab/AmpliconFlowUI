@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import csv
 import re
-import sys
 from pathlib import Path
 from typing import Any
 
-from workflow_ui.core.discovery import TargetPanel
-from workflow_ui.core.paths import VALID_SAMPLE_NAME_RE, get_paths
+from WorkflowHub.apps.amplicon_flow.core.discovery import TargetPanel
+from WorkflowHub.apps.amplicon_flow.core.paths import VALID_SAMPLE_NAME_RE
 
 OUT_FIELDS = ["sample", "reference_fasta", "respro_db", "bed", "r1", "r2"]
 
@@ -20,43 +19,38 @@ GENERIC_FASTQ_RE = re.compile(
     r"^(?P<sample>.+?)[._-]R(?P<read>[12])(?:[._-][^.]*)?\.fastq\.gz$"
 )
 
-# Reuse pipeline FASTA/BED parsers when present alongside the configured Snakefile.
-_SNAKEFILE_SCRIPTS_DIR = str(get_paths().snakefile.parent / "scripts")
-if Path(_SNAKEFILE_SCRIPTS_DIR).is_dir() and _SNAKEFILE_SCRIPTS_DIR not in sys.path:
-    sys.path.insert(0, _SNAKEFILE_SCRIPTS_DIR)
+def read_fasta_names(fasta_path: str) -> list[str]:
+    """Return unique FASTA record names in order of appearance."""
+    names: list[str] = []
+    seen: set[str] = set()
+    with open(fasta_path, encoding="utf-8") as handle:
+        for line in handle:
+            if line.startswith(">"):
+                name = line[1:].strip().split()[0]
+                if name in seen:
+                    raise ValueError(f"Duplicate FASTA record name '{name}' in {fasta_path}")
+                seen.add(name)
+                names.append(name)
+    if not names:
+        raise ValueError(f"No FASTA records found in {fasta_path}")
+    return names
 
-try:
-    from snakefile_helpers import read_bed_names, read_fasta_names
-except Exception:  # pragma: no cover
-    def read_fasta_names(fasta_path: str) -> list[str]:
-        names: list[str] = []
-        seen: set[str] = set()
-        with open(fasta_path, encoding="utf-8") as handle:
-            for line in handle:
-                if line.startswith(">"):
-                    name = line[1:].strip().split()[0]
-                    if name in seen:
-                        raise ValueError(f"Duplicate FASTA record name '{name}' in {fasta_path}")
+
+def read_bed_names(bed_path: str) -> list[str]:
+    """Return unique chromosome/contig names referenced in a BED file."""
+    names: list[str] = []
+    seen: set[str] = set()
+    with open(bed_path, encoding="utf-8") as handle:
+        for line in handle:
+            if not line.strip() or line.startswith(("#", "track", "browser")):
+                continue
+            parts = line.rstrip("\n").split("\t")
+            if len(parts) >= 3 and parts[0].strip():
+                name = parts[0].strip()
+                if name not in seen:
                     seen.add(name)
                     names.append(name)
-        if not names:
-            raise ValueError(f"No FASTA records found in {fasta_path}")
-        return names
-
-    def read_bed_names(bed_path: str) -> list[str]:
-        names: list[str] = []
-        seen: set[str] = set()
-        with open(bed_path, encoding="utf-8") as handle:
-            for line in handle:
-                if not line.strip() or line.startswith(("#", "track", "browser")):
-                    continue
-                parts = line.rstrip("\n").split("\t")
-                if len(parts) >= 3 and parts[0].strip():
-                    name = parts[0].strip()
-                    if name not in seen:
-                        seen.add(name)
-                        names.append(name)
-        return names
+    return names
 
 
 def validate_fasta_bed_pair(
@@ -105,44 +99,6 @@ def validate_fasta_bed_pair(
     )
 
 
-def read_illumina_sample_names(sheet_path: Path) -> list[str]:
-    """Extract Sample_Name values from the [Data] section of an Illumina CSV."""
-    ids: list[str] = []
-    in_data = False
-    header: list[str] = []
-    with sheet_path.open("r", encoding="utf-8-sig", newline="") as handle:
-        for row in csv.reader(handle):
-            if not row or not row[0].strip():
-                continue
-            first = row[0].strip()
-            if first.startswith("["):
-                in_data = first.lower() == "[data]"
-                header = []
-                continue
-            if not in_data:
-                continue
-            if not header:
-                header = [cell.strip() for cell in row]
-                if "Sample_Name" not in header and "Sample_ID" not in header:
-                    raise ValueError(
-                        f"No Sample_Name or Sample_ID column in [Data] section of {sheet_path.name}"
-                    )
-                continue
-            col_name = "Sample_Name" if "Sample_Name" in header else "Sample_ID"
-            idx = header.index(col_name)
-            if idx < len(row):
-                val = row[idx].strip()
-                if not val and "Sample_ID" in header:
-                    sid_idx = header.index("Sample_ID")
-                    if sid_idx < len(row):
-                        val = row[sid_idx].strip()
-                if val:
-                    ids.append(val)
-    if not ids:
-        raise ValueError(f"No samples found in [Data] section of {sheet_path.name}")
-    return ids
-
-
 def collect_fastq_pairs(fastq_dir: Path) -> dict[str, dict[str, str]]:
     """Map sample name -> {'r1': abs_path, 'r2': abs_path} for a FASTQ folder."""
     pairs: dict[str, dict[str, str]] = {}
@@ -163,21 +119,17 @@ def collect_fastq_pairs(fastq_dir: Path) -> dict[str, dict[str, str]]:
 
 def prefill_sample_rows(
     fastq_dir: Path,
-    illumina_sheet: Path | None,
     default_panel: TargetPanel,
     default_respro_db: Path | None,
     default_bed_override: Path | None = None,
     use_explicit_bed: bool = False,
-) -> tuple[list[dict[str, Any]], list[str], list[str]]:
-    """Build editable UI rows from an Illumina sheet + FASTQ folder (or FASTQs only).
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Build editable UI rows directly from paired FASTQ filenames in fastq_dir.
 
-    Returns (rows, missing_from_fastq, extra_in_fastq).
+    Returns (rows, incomplete_samples) where incomplete_samples are sample names
+    missing either R1 or R2.
     """
     pairs = collect_fastq_pairs(fastq_dir)
-    if illumina_sheet is not None:
-        sample_ids = read_illumina_sample_names(illumina_sheet)
-    else:
-        sample_ids = sorted(pairs.keys())
 
     if use_explicit_bed:
         bed_name = default_bed_override.name if default_bed_override else ""
@@ -185,14 +137,12 @@ def prefill_sample_rows(
         bed_name = default_panel.bed_path.name if default_panel.bed_path else ""
 
     rows: list[dict[str, Any]] = []
-    missing_from_fastq: list[str] = []
-    seen_ids: set[str] = set()
+    incomplete_samples: list[str] = []
 
-    for sample_id in sample_ids:
-        seen_ids.add(sample_id)
-        entry = pairs.get(sample_id)
-        if not entry or "r1" not in entry or "r2" not in entry:
-            missing_from_fastq.append(sample_id)
+    for sample_id in sorted(pairs.keys()):
+        entry = pairs[sample_id]
+        if "r1" not in entry or "r2" not in entry:
+            incomplete_samples.append(sample_id)
             continue
         rows.append(
             {
@@ -206,10 +156,7 @@ def prefill_sample_rows(
             }
         )
 
-    extra_in_fastq = sorted(
-        s for s, pair in pairs.items() if s not in seen_ids and "r1" in pair and "r2" in pair
-    )
-    return rows, missing_from_fastq, extra_in_fastq
+    return rows, incomplete_samples
 
 
 def load_existing_sheet_as_rows(

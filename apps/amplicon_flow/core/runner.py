@@ -14,8 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from workflow_ui.core.paths import (
-    UI_DIR,
+from WorkflowHub.apps.amplicon_flow.core.paths import (
+    AMPLICON_FLOW_DIR,
     display_run_name,
     get_paths,
     make_run_id,
@@ -212,6 +212,9 @@ def list_ui_runs(ui_runs_dir: Path | None = None) -> list[dict[str, Any]]:
         data["display_name"] = display_run_name(data.get("run_name") or run_dir.name)
         data["status_file"] = str(status_file)
         data["ui_run_dir"] = str(run_dir)
+        local_log = run_dir / "snakemake.log"
+        if (not data.get("log_file") or not Path(data["log_file"]).is_file()) and local_log.is_file():
+            data["log_file"] = str(local_log)
         runs.append(data)
 
     runs.sort(key=lambda r: r.get("started_at") or "", reverse=True)
@@ -276,7 +279,7 @@ def start_full_run(
             }
             write_json_atomic(status_file, initial_status)
 
-            wrapper_script = UI_DIR / "run_wrapper.py"
+            wrapper_script = AMPLICON_FLOW_DIR / "run_wrapper.py"
             wrapper_cmd = [
                 sys.executable,
                 str(wrapper_script),

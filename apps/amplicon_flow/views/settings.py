@@ -7,7 +7,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
-from workflow_ui.core.config_io import (
+from WorkflowHub.apps.amplicon_flow.core.config_io import (
     PATH_KEYS,
     diff_configs,
     parse_workflow_config_schema,
@@ -15,8 +15,9 @@ from workflow_ui.core.config_io import (
     sync_config_with_workflow_defaults,
     update_config_yaml_in_place,
 )
-from workflow_ui.core.paths import get_paths
-from workflow_ui.core.runner import get_active_run
+from WorkflowHub.apps.amplicon_flow.core.paths import get_paths
+from WorkflowHub.apps.amplicon_flow.core.runner import get_active_run
+from WorkflowHub.apps.amplicon_flow.views.ui_helpers import render_page_header
 
 
 def _render_config_widget(key: str, label: str, help_text: str, value: Any, default_val: Any = None) -> Any:
@@ -115,11 +116,13 @@ def _render_diff_card(diff: dict[str, Any], active_run: bool) -> None:
 
 def render_settings_page() -> None:
     paths = get_paths()
-    st.title("Pipeline Settings")
-    st.markdown(
-        f'<div class="page-subtitle">Schema loaded from <code>{paths.display_rel(paths.workflow_config)}</code>; '
-        f'saves to <code>{paths.display_rel(paths.config_file)}</code>.</div>',
-        unsafe_allow_html=True,
+    render_page_header(
+        "Pipeline Settings",
+        (
+            f"Schema loaded from <code>{paths.display_rel(paths.workflow_config)}</code>; "
+            f"saves to <code>{paths.display_rel(paths.config_file)}</code>."
+        ),
+        subtitle_is_html=True,
     )
 
     active = get_active_run()

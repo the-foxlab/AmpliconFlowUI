@@ -16,8 +16,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Sequence
 
-DEFAULT_WORKSPACE_ROOT = Path(__file__).resolve().parent.parent.parent
-UI_DIR = Path(__file__).resolve().parent.parent
+AMPLICON_FLOW_DIR = Path(__file__).resolve().parents[1]
+UI_DIR = Path(__file__).resolve().parents[3]
+DEFAULT_WORKSPACE_ROOT = Path(__file__).resolve().parents[4]
 
 VALID_RUN_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 VALID_SAMPLE_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")

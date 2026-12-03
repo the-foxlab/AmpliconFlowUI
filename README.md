@@ -1,13 +1,19 @@
-# CVG Amplicon Flow — Streamlit Web UI
+# CVG Workflow Hub — Streamlit Web UI
 
-Lightweight internal web interface for generating/editing `sample_sheet.csv`, running Snakemake dry-runs and full runs, monitoring progress, and downloading results.
+Lightweight internal web hub hosting modular bioinformatics applications — currently **AmpliconFlow** (FASTQ-based sample sheet preparation, Snakemake dry-runs and full runs, live monitoring, and interactive report viewing) with a placeholder for **Illumina Sample Sheet Generator**.
 
-## 1. One-Time Setup (Conda Environment)
+## 1. One-Time Setup
 
-Create the combined Snakemake + Streamlit environment (mirrors `pipelines/CVG_Amplicon_Flow/requirements/requirements_base_env.yaml` plus `streamlit` and `pyyaml`):
+From your desired workspace root directory, run the idempotent install script. It creates the workspace directory layout (without overwriting existing files), clones `CVG_Amplicon_Flow` into `pipelines/CVG_Amplicon_Flow`, seeds `input/configs/amplicon_flow/config.yaml` if missing, and creates the `cvg_amp_flow_ui` Conda environment:
 
 ```bash
-conda env create -f workflow_ui/environment_ui.yaml
+./WorkflowHub/install.sh
+```
+
+Or create only the Conda environment manually:
+
+```bash
+conda env create -f WorkflowHub/environment_ui.yaml
 ```
 
 ## 2. Start the Web UI on the Linux Server
@@ -15,14 +21,14 @@ conda env create -f workflow_ui/environment_ui.yaml
 Run bound strictly to `127.0.0.1` (default port `8501`, or pass any free port):
 
 ```bash
-./workflow_ui/run_ui.sh 8501
+./WorkflowHub/run_ui.sh 8501
 ```
 
 ### Optional: Custom Project Structure at Startup
 All paths default to the standard workspace layout (`pipelines/CVG_Amplicon_Flow/Snakefile`, `input/`, `results/amplicon_flow/`). You can override them at startup via CLI flags, `CVG_*` environment variables, or `--project-config <yaml>`:
 
 ```bash
-./workflow_ui/run_ui.sh 8501 \
+./WorkflowHub/run_ui.sh 8501 \
   --snakefile /path/to/Snakefile \
   --input-dir /path/to/input \
   --results-dir /path/to/results
@@ -40,7 +46,7 @@ After=network.target
 [Service]
 Type=simple
 WorkingDirectory=/path/to/workspace
-ExecStart=/path/to/workspace/workflow_ui/run_ui.sh 8501
+ExecStart=/path/to/workspace/WorkflowHub/run_ui.sh 8501
 Restart=on-failure
 RestartSec=5
 

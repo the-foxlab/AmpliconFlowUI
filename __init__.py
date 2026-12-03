@@ -1,1 +1,1 @@
-"""CVG Amplicon Flow Streamlit UI package."""
+"""CVG Workflow Hub Streamlit UI package."""

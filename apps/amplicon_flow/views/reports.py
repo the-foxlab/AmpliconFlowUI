@@ -7,8 +7,8 @@ from pathlib import Path
 import streamlit as st
 import streamlit.components.v1 as components
 
-from workflow_ui.core.paths import get_paths, sanitize_run_name
-from workflow_ui.core.results import (
+from WorkflowHub.apps.amplicon_flow.core.paths import get_paths, sanitize_run_name
+from WorkflowHub.apps.amplicon_flow.core.results import (
     clear_all_results,
     delete_cleanable_runs,
     discover_result_directories,
@@ -18,8 +18,9 @@ from workflow_ui.core.results import (
     list_cleanable_runs,
     list_run_deliverables,
 )
-from workflow_ui.core.runner import get_active_run
-from workflow_ui.views.common import format_mtime, format_size, render_save_as_button
+from WorkflowHub.apps.amplicon_flow.core.runner import get_active_run
+from WorkflowHub.apps.amplicon_flow.views.ui_helpers import render_page_header, render_save_as_button
+from WorkflowHub.common.formatters import format_mtime, format_size
 
 
 def _render_storage_cleanup() -> None:
@@ -38,7 +39,7 @@ def _render_storage_cleanup() -> None:
     ):
         st.caption(
             f"Deleting a run removes both its results folder under `{res_label}/` "
-            "and its matching app logs (`workflow_ui/.runs/`). "
+            "and its matching app logs (`WorkflowHub/.runs/`). "
             "Inputs, sample sheets, Snakemake logs, and `config.yaml` are not affected."
         )
         if active:
@@ -92,10 +93,9 @@ def _render_storage_cleanup() -> None:
 
 
 def render_reports_page() -> None:
-    st.title("Reports")
-    st.markdown(
-        '<div class="page-subtitle">Interactive run reports — click any sample or ResPro link directly inside the report, or open fullscreen.</div>',
-        unsafe_allow_html=True,
+    render_page_header(
+        "Reports",
+        "Interactive run reports — click any sample or ResPro link directly inside the report, or open fullscreen.",
     )
 
     result_dirs = discover_result_directories()

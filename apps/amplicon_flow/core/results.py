@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from workflow_ui.core.paths import display_run_name, get_paths, sanitize_run_name
-from workflow_ui.core.runner import get_active_run, list_ui_runs
+from WorkflowHub.apps.amplicon_flow.core.paths import display_run_name, get_paths, sanitize_run_name
+from WorkflowHub.apps.amplicon_flow.core.runner import get_active_run, list_ui_runs
 
 
 def _is_dedicated_run_dir(child: Path) -> bool:
@@ -159,7 +159,7 @@ def build_curated_results_zip(
 
 
 def ensure_static_results_link() -> bool:
-    """Ensure workflow_ui/static symlinks to the configured results_dir for live report rendering."""
+    """Ensure WorkflowHub/static symlinks to the configured results_dir for live report rendering."""
     paths = get_paths()
     try:
         paths.results_dir.mkdir(parents=True, exist_ok=True)

@@ -1,4 +1,4 @@
-"""Workspace input discovery: run folders, Illumina CSVs, FASTA/BED panels, ResPro DBs."""
+"""Workspace input discovery: run folders, FASTA/BED panels, ResPro DBs."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from workflow_ui.core.paths import get_paths
+from WorkflowHub.apps.amplicon_flow.core.paths import get_paths
 
 FASTA_SUFFIXES = (".fasta", ".fa", ".fna")
 
@@ -116,15 +116,6 @@ def resolve_fastq_dir(run_dir: Path) -> Path:
         if candidate.is_dir():
             return candidate
     return run_dir
-
-
-def discover_illumina_sheets(run_dir: Path) -> list[Path]:
-    """Return CSV files found directly inside a run folder (SampleSheet.csv first)."""
-    if not run_dir.is_dir():
-        return []
-    csvs = [p for p in run_dir.iterdir() if p.is_file() and p.suffix.lower() == ".csv"]
-    csvs.sort(key=lambda p: (0 if p.name.lower() == "samplesheet.csv" else 1, p.name.lower()))
-    return csvs
 
 
 def discover_reference_panels(

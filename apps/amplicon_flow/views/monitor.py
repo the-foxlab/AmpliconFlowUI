@@ -8,9 +8,9 @@ from pathlib import Path
 import streamlit as st
 import streamlit.components.v1 as components
 
-from workflow_ui.core.paths import display_run_name, sanitize_run_name
-from workflow_ui.core.results import get_static_report_url
-from workflow_ui.core.runner import (
+from WorkflowHub.apps.amplicon_flow.core.paths import display_run_name, sanitize_run_name
+from WorkflowHub.apps.amplicon_flow.core.results import get_static_report_url
+from WorkflowHub.apps.amplicon_flow.core.runner import (
     build_snakemake_command,
     cancel_run,
     extract_snakemake_rule_errors,
@@ -19,7 +19,8 @@ from workflow_ui.core.runner import (
     parse_snakemake_progress,
     run_snakemake_sync,
 )
-from workflow_ui.views.common import format_elapsed, status_pill_html
+from WorkflowHub.apps.amplicon_flow.views.ui_helpers import render_page_header, status_pill_html
+from WorkflowHub.common.formatters import format_elapsed
 
 
 def _render_monitor_body() -> None:
@@ -164,10 +165,9 @@ def _render_monitor_body_live() -> None:
 
 
 def render_monitor_page() -> None:
-    st.title("Monitor")
-    st.markdown(
-        '<div class="page-subtitle">Live progress, rule-level error diagnostics, and run history (auto-updates every second while a run is active).</div>',
-        unsafe_allow_html=True,
+    render_page_header(
+        "Monitor",
+        "Live progress, rule-level error diagnostics, and run history (auto-updates every second while a run is active).",
     )
     if get_active_run():
         _render_monitor_body_live()

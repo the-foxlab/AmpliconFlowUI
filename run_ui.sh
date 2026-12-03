@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Launch the CVG Amplicon Flow Streamlit UI bound strictly to localhost
+# Launch the CVG Workflow Hub Streamlit UI bound strictly to localhost
 # so it is only reachable via an authenticated SSH port forward.
 #
+# First-time setup:
+#   ./WorkflowHub/install.sh
+#
 # Usage:
-#   ./workflow_ui/run_ui.sh [PORT] [--snakefile PATH --input-dir PATH ...]
+#   ./WorkflowHub/run_ui.sh [PORT] [--snakefile PATH --input-dir PATH ...]
 # Examples:
-#   ./workflow_ui/run_ui.sh 8501
-#   ./workflow_ui/run_ui.sh 8501 --snakefile /path/to/Snakefile --input-dir /path/to/input
-#   CVG_SNAKEFILE=/path/to/Snakefile CVG_INPUT_DIR=/path/to/input ./workflow_ui/run_ui.sh 8501
+#   ./WorkflowHub/run_ui.sh 8501
+#   ./WorkflowHub/run_ui.sh 8501 --snakefile /path/to/Snakefile --input-dir /path/to/input
+#   CVG_SNAKEFILE=/path/to/Snakefile CVG_INPUT_DIR=/path/to/input ./WorkflowHub/run_ui.sh 8501
 
 PORT="8501"
 if [[ $# -gt 0 && "$1" =~ ^[0-9]+$ ]]; then
@@ -50,6 +53,12 @@ if [[ -x "${ENV_BIN}/streamlit" ]]; then
     --server.enableStaticServing true \
     --browser.gatherUsageStats false \
     "${EXTRA_APP_ARGS[@]}"
+fi
+
+if ! command -v conda >/dev/null 2>&1; then
+  echo "Error: Conda environment '${ENV_NAME}' not found and 'conda' is not in PATH." >&2
+  echo "Run '${SCRIPT_DIR}/install.sh' to set up the workspace and Conda environment." >&2
+  exit 1
 fi
 
 exec conda run --no-capture-output -n "${ENV_NAME}" \

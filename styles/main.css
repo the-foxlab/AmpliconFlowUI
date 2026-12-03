@@ -1,4 +1,4 @@
-/* Clean clinical/lab layout for CVG Amplicon Flow */
+/* Clean clinical/lab layout for CVG Workflow Hub & AmpliconFlow */
 
 #MainMenu,
 footer,
@@ -6,20 +6,180 @@ footer,
   visibility: hidden;
 }
 
+header[data-testid="stHeader"] {
+  background: transparent !important;
+}
+
 .block-container {
-  padding-top: 2rem;
+  padding-top: 1.75rem;
   padding-bottom: 3rem;
   max-width: 1220px;
 }
 
+/* ==========================================================================
+   Static, non-collapsible left navigation rail (AmpliconFlow)
+   ========================================================================== */
+
 [data-testid="stSidebar"] {
   background-color: #FFFFFF;
   border-right: 1px solid #E2E8F0;
+  min-width: 232px !important;
+  max-width: 232px !important;
+  width: 232px !important;
+  transform: none !important;
 }
 
-[data-testid="stSidebar"] .block-container {
-  padding-top: 1.5rem;
+[data-testid="stSidebar"] > div:first-child {
+  padding-top: 0 !important;
 }
+
+[data-testid="stSidebarHeader"] {
+  display: none !important;
+}
+
+[data-testid="stSidebarCollapseButton"],
+[data-testid="collapsedControl"],
+[data-testid="stSidebarCollapsedControl"],
+[data-testid="stSidebarResizeHandle"] {
+  display: none !important;
+}
+
+[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] {
+  padding: 1.25rem 0.9rem 1.5rem 0.9rem !important;
+}
+
+/* Back to All Apps button at top of left rail */
+[data-testid="stSidebar"] .st-key-nav_back_home {
+  margin-bottom: 0.9rem;
+}
+
+[data-testid="stSidebar"] .st-key-nav_back_home button {
+  justify-content: flex-start !important;
+  gap: 0.45rem;
+  background-color: #F8FAFC !important;
+  border: 1px solid #E2E8F0 !important;
+  color: #475569 !important;
+  font-size: 0.84rem !important;
+  font-weight: 550 !important;
+  min-height: 36px !important;
+  padding: 0.35rem 0.75rem !important;
+  border-radius: 9px !important;
+  box-shadow: none !important;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+[data-testid="stSidebar"] .st-key-nav_back_home button:hover {
+  background-color: #F1F5F9 !important;
+  border-color: #CBD5E1 !important;
+  color: #0F172A !important;
+}
+
+/* Brand block in left rail */
+.rail-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.25rem 0.2rem 0.15rem 0.2rem;
+}
+
+.rail-brand-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: linear-gradient(135deg, #F0FDFA 0%, #CCFBF1 100%);
+  border: 1px solid #99F6E4;
+  color: #0F766E;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.rail-brand-icon svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+
+.rail-brand-title {
+  font-size: 0.98rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: #0F172A;
+  line-height: 1.2;
+}
+
+.rail-brand-sub {
+  font-size: 0.74rem;
+  color: #64748B;
+  line-height: 1.2;
+  margin-top: 0.1rem;
+}
+
+.rail-divider {
+  height: 1px;
+  background: #E2E8F0;
+  margin: 0.95rem 0 0.85rem 0;
+}
+
+.rail-section-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #94A3B8;
+  padding: 0 0.35rem;
+  margin-bottom: 0.45rem;
+}
+
+/* Static navigation tiles inside left rail */
+[data-testid="stSidebar"] [class*="st-key-nav_tile_"] {
+  margin-bottom: 0.35rem;
+}
+
+[data-testid="stSidebar"] [class*="st-key-nav_tile_"] button {
+  justify-content: flex-start !important;
+  gap: 0.6rem;
+  min-height: 44px !important;
+  padding: 0.55rem 0.85rem !important;
+  border-radius: 10px !important;
+  font-size: 0.9rem !important;
+  letter-spacing: -0.005em;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+[data-testid="stSidebar"] [class*="st-key-nav_tile_"] button[data-testid="stBaseButton-secondary"] {
+  background-color: #FFFFFF !important;
+  border: 1px solid #E2E8F0 !important;
+  color: #334155 !important;
+  font-weight: 500 !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.025) !important;
+}
+
+[data-testid="stSidebar"] [class*="st-key-nav_tile_"] button[data-testid="stBaseButton-secondary"]:hover {
+  background-color: #F8FAFC !important;
+  border-color: #CBD5E1 !important;
+  color: #0F172A !important;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05) !important;
+}
+
+[data-testid="stSidebar"] [class*="st-key-nav_tile_"] button[data-testid="stBaseButton-primary"] {
+  background-color: #F0FDFA !important;
+  border: 1.5px solid #0F766E !important;
+  color: #0F766E !important;
+  font-weight: 650 !important;
+  box-shadow: inset 3px 0 0 #0F766E, 0 2px 6px rgba(15, 118, 110, 0.1) !important;
+}
+
+[data-testid="stSidebar"] [class*="st-key-nav_tile_"] button[data-testid="stBaseButton-primary"]:hover {
+  background-color: #CCFBF1 !important;
+  border-color: #0D5D56 !important;
+  color: #0D5D56 !important;
+}
+
+/* ==========================================================================
+   Typography & Shared App Components
+   ========================================================================== */
 
 h1 {
   font-size: 1.75rem !important;
@@ -27,6 +187,7 @@ h1 {
   letter-spacing: -0.02em;
   color: #0F172A;
   margin-bottom: 0.25rem !important;
+  padding-top: 0 !important;
 }
 
 h2,
@@ -38,8 +199,8 @@ h3 {
 
 .page-subtitle {
   color: #64748B;
-  font-size: 0.95rem;
-  margin-bottom: 1.5rem;
+  font-size: 0.94rem;
+  margin-bottom: 1.35rem;
 }
 
 .step-label {
@@ -93,7 +254,335 @@ div[data-testid="stVerticalBlockBorderWrapper"] {
   background: #FFFFFF;
 }
 
-/* Replace Streamlit's running stick-figure with a clean rotating spinner */
+/* ==========================================================================
+   Top-right Run Status Bar
+   ========================================================================== */
+
+.top-status-wrap {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 0.25rem;
+}
+
+.top-status-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  border-radius: 10px;
+  padding: 0.48rem 0.85rem;
+  font-size: 0.8rem;
+  line-height: 1.25;
+  max-width: 100%;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.top-status-idle {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  color: #475569;
+}
+
+.top-status-active {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.42rem;
+  padding: 0.52rem 0.9rem 0.5rem 0.9rem;
+  min-width: 245px;
+}
+
+.top-status-running {
+  background: #FFFBEB;
+  border: 1px solid #FDE68A;
+  color: #92400E;
+}
+
+.top-status-cancelling {
+  background: #FFF7ED;
+  border: 1px solid #FDBA74;
+  color: #9A3412;
+}
+
+.top-status-row {
+  display: flex;
+  align-items: center;
+  gap: 0.42rem;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.top-status-state {
+  font-size: 0.7rem;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+}
+
+.top-status-run {
+  font-weight: 650;
+  color: #0F172A;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.top-status-sep {
+  color: #CBD5E1;
+}
+
+.top-status-meta {
+  color: #64748B;
+  font-variant-numeric: tabular-nums;
+}
+
+.top-status-progress-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.08);
+  overflow: hidden;
+}
+
+.top-status-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #0F766E;
+  transition: width 0.35s ease;
+}
+
+@keyframes cvg-indeterminate {
+  0%   { transform: translateX(-100%); }
+  100% { transform: translateX(260%); }
+}
+
+.top-status-progress-indeterminate {
+  width: 40%;
+  animation: cvg-indeterminate 1.4s ease-in-out infinite;
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+.dot-idle {
+  background: #94A3B8;
+}
+
+@keyframes cvg-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50%      { opacity: 0.45; transform: scale(0.85); }
+}
+
+.dot-running {
+  background: #D97706;
+  animation: cvg-pulse 1.5s ease-in-out infinite;
+}
+
+.dot-cancelling {
+  background: #EA580C;
+  animation: cvg-pulse 0.9s ease-in-out infinite;
+}
+
+/* ==========================================================================
+   CVG Workflow Hub Start Home Page
+   ========================================================================== */
+
+.hub-hero {
+  margin-bottom: 2.25rem;
+}
+
+.hub-title {
+  font-size: 2.05rem !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.025em;
+  color: #0F172A;
+  margin: 0 0 0.35rem 0 !important;
+}
+
+.hub-subtitle {
+  font-size: 0.98rem;
+  color: #64748B;
+  margin: 0;
+  line-height: 1.5;
+}
+
+/* Shared hub tile geometry */
+[class*="st-key-hub_tile_"] {
+  position: relative !important;
+  border-radius: 16px;
+  min-height: 196px;
+  padding: 1.75rem 1.5rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  overflow: visible;
+}
+
+[class*="st-key-hub_tile_"] [data-testid="stVerticalBlock"],
+[class*="st-key-hub_tile_"] [data-testid="stElementContainer"] {
+  position: static !important;
+}
+
+/* Interactive hub tiles (whole card clickable) */
+.st-key-hub_tile_amplicon_flow,
+.st-key-hub_tile_resistance_profiler {
+  background: #FFFFFF;
+  border: 1px solid #E2E8F0;
+  border-top: 3.5px solid #0F766E;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 6px 18px rgba(15, 23, 42, 0.03);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+  cursor: pointer;
+}
+
+.st-key-hub_tile_amplicon_flow:hover,
+.st-key-hub_tile_resistance_profiler:hover {
+  border-color: #0F766E;
+  box-shadow: 0 10px 26px rgba(15, 118, 110, 0.12);
+  transform: translateY(-2px);
+}
+
+.st-key-hub_tile_amplicon_flow:has(button:focus-visible),
+.st-key-hub_tile_resistance_profiler:has(a:focus-visible) {
+  outline: 2px solid #0F766E;
+  outline-offset: 2px;
+}
+
+/* Full-tile external link overlay (opens in new tab) */
+.hub-tile-link-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: 16px;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.hub-ext-arrow {
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: #64748B;
+  margin-left: 0.15rem;
+}
+
+/* Full-tile invisible overlay button */
+.st-key-open_app_amplicon_flow {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  z-index: 2 !important;
+  margin: 0 !important;
+}
+
+.st-key-open_app_amplicon_flow > div,
+.st-key-open_app_amplicon_flow .stButton,
+.st-key-open_app_amplicon_flow button {
+  width: 100% !important;
+  height: 100% !important;
+  min-height: 100% !important;
+  opacity: 0 !important;
+  cursor: pointer !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+}
+
+/* Non-clickable boilerplate tile */
+.st-key-hub_tile_sample_sheet_generator {
+  background: #FBFCFD;
+  border: 1px dashed #CBD5E1;
+  cursor: default;
+  opacity: 0.9;
+}
+
+/* Minimal centered visual content inside each tile */
+.hub-tile-face {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 0.95rem;
+  user-select: none;
+  pointer-events: none;
+}
+
+.hub-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.hub-icon svg {
+  width: 24px;
+  height: 24px;
+  display: block;
+}
+
+.hub-icon-teal {
+  background: linear-gradient(135deg, #F0FDFA 0%, #CCFBF1 100%);
+  border: 1px solid #99F6E4;
+  color: #0F766E;
+}
+
+.hub-icon-muted {
+  background: #F1F5F9;
+  border: 1px solid #E2E8F0;
+  color: #94A3B8;
+}
+
+.hub-card-title {
+  font-size: 1.15rem;
+  font-weight: 680;
+  letter-spacing: -0.015em;
+  color: #0F172A;
+  line-height: 1.3;
+}
+
+.hub-card-title-muted {
+  color: #64748B;
+}
+
+/* Subtle (i) info popover button anchored top-right inside each tile */
+[class*="st-key-info_"] {
+  position: absolute !important;
+  top: 10px !important;
+  right: 10px !important;
+  width: auto !important;
+  z-index: 5 !important;
+  margin: 0 !important;
+}
+
+[class*="st-key-info_"] [data-testid="stPopoverButton"] {
+  min-height: 30px !important;
+  min-width: 30px !important;
+  width: 30px !important;
+  height: 30px !important;
+  padding: 0 !important;
+  border-radius: 999px !important;
+  color: #94A3B8 !important;
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  box-shadow: none !important;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+[class*="st-key-info_"] [data-testid="stPopoverButton"]:hover {
+  color: #0F766E !important;
+  background: #F0FDFA !important;
+}
+
+/* ==========================================================================
+   Replace Streamlit's running stick-figure with a clean rotating spinner
+   ========================================================================== */
+
 @keyframes cvg-spin {
   to {
     transform: rotate(360deg);

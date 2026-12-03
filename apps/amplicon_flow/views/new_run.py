@@ -8,40 +8,40 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from workflow_ui.core.config_io import update_config_yaml_in_place
-from workflow_ui.core.discovery import (
+from WorkflowHub.apps.amplicon_flow.core.config_io import update_config_yaml_in_place
+from WorkflowHub.apps.amplicon_flow.core.discovery import (
     TargetPanel,
     collect_initial_tags,
     discover_all_beds,
     discover_existing_sample_sheets,
-    discover_illumina_sheets,
     discover_reference_panels,
     discover_respro_dbs,
     discover_run_folders,
     extract_initial_tag,
     resolve_fastq_dir,
 )
-from workflow_ui.core.paths import display_run_name, get_paths, sanitize_run_name
-from workflow_ui.core.runner import (
+from WorkflowHub.apps.amplicon_flow.core.paths import display_run_name, get_paths, sanitize_run_name
+from WorkflowHub.apps.amplicon_flow.core.runner import (
     build_snakemake_command,
     get_active_run,
     run_snakemake_sync,
     start_full_run,
 )
-from workflow_ui.core.sample_sheet import (
+from WorkflowHub.apps.amplicon_flow.core.sample_sheet import (
     load_existing_sheet_as_rows,
     prefill_sample_rows,
     resolve_rows_to_sheet_records,
     validate_fasta_bed_pair,
     write_sample_sheet,
 )
-from workflow_ui.views.common import (
+from WorkflowHub.apps.amplicon_flow.views.ui_helpers import (
     df_to_rows,
-    format_mtime,
     get_or_create_draft_run_id,
+    render_page_header,
     rows_to_dataframe,
     sync_fastq_lookup,
 )
+from WorkflowHub.common.formatters import format_mtime
 
 
 def _filter_by_tag(names: list[str], tag: str) -> list[str]:
@@ -82,22 +82,12 @@ def _render_source_card(
                 st.warning(f"No run folders found under `{paths.display_rel(paths.fastq_dir)}`.")
                 return
 
-            c1, c2 = st.columns(2)
-            with c1:
-                selected_run = st.selectbox(
-                    "Sequencing run",
-                    options=run_folders,
-                    format_func=lambda opt: opt.label,
-                )
-                fastq_dir = resolve_fastq_dir(selected_run.path)
-            with c2:
-                illumina_sheets = discover_illumina_sheets(selected_run.path)
-                sheet_choices: list[Path | None] = [*illumina_sheets, None]
-                selected_sheet = st.selectbox(
-                    "Illumina sample sheet",
-                    options=sheet_choices,
-                    format_func=lambda p: p.name if p is not None else "Scan FASTQ filenames directly",
-                )
+            selected_run = st.selectbox(
+                "Sequencing run",
+                options=run_folders,
+                format_func=lambda opt: opt.label,
+            )
+            fastq_dir = resolve_fastq_dir(selected_run.path)
 
             m_col, t_col = st.columns([2.2, 1.2])
             with m_col:
@@ -184,9 +174,8 @@ def _render_source_card(
                 try:
                     default_db = next((d for d in respro_dbs if d.name == default_db_name), None)
                     is_separate = ref_mode == "Separate FASTA & BED"
-                    rows, missing, extra = prefill_sample_rows(
+                    rows, incomplete = prefill_sample_rows(
                         fastq_dir=fastq_dir,
-                        illumina_sheet=selected_sheet,
                         default_panel=default_panel,
                         default_respro_db=default_db,
                         default_bed_override=chosen_bed_obj,
@@ -198,7 +187,7 @@ def _render_source_card(
                     st.session_state["latest_edited_df"] = df
                     st.session_state["editor_version"] = st.session_state.get("editor_version", 0) + 1
                     st.session_state["suggested_run_name"] = sanitize_run_name(selected_run.path.name)
-                    st.session_state["load_warnings"] = {"missing": missing, "extra": extra}
+                    st.session_state["load_warnings"] = {"incomplete": incomplete}
                     st.session_state["dry_run_result"] = None
                     st.session_state.pop("draft_run", None)
                     st.session_state["_pending_custom_bed"] = is_separate
@@ -239,7 +228,7 @@ def _render_source_card(
                         st.session_state["suggested_run_name"] = (
                             sanitize_run_name(base) if base != "sample_sheet" else "amplicon_run"
                         )
-                        st.session_state["load_warnings"] = {"missing": [], "extra": []}
+                        st.session_state["load_warnings"] = {"incomplete": []}
                         st.session_state["dry_run_result"] = None
                         st.session_state.pop("draft_run", None)
                         has_custom_bed = any(
@@ -395,15 +384,10 @@ def _render_sample_table_card(
         st.session_state["_prev_custom_bed"] = use_bed_override
 
         load_warnings = st.session_state.get("load_warnings") or {}
-        missing = load_warnings.get("missing") or []
-        extra = load_warnings.get("extra") or []
-        if missing:
-            st.warning(f"{len(missing)} sample(s) in Illumina sheet missing R1/R2 FASTQ: {', '.join(missing)}")
-        if extra:
-            st.caption(
-                f"{len(extra)} extra FASTQ pair(s) in folder not in Illumina sheet: "
-                + ", ".join(extra[:8])
-                + ("…" if len(extra) > 8 else "")
+        incomplete = load_warnings.get("incomplete") or []
+        if incomplete:
+            st.warning(
+                f"{len(incomplete)} sample(s) skipped due to missing R1 or R2 FASTQ: {', '.join(incomplete)}"
             )
 
         visible_cols = ["include", "sample", "target", "respro_db"]
@@ -652,10 +636,9 @@ def _render_launch_card(
 
 def render_new_run_page() -> None:
     paths = get_paths()
-    st.title("New Run")
-    st.markdown(
-        '<div class="page-subtitle">Select a sequencing run, assign reference panels and ResPro databases per sample, then validate and launch.</div>',
-        unsafe_allow_html=True,
+    render_page_header(
+        "New Run",
+        "Select a sequencing run, assign reference panels and ResPro databases per sample, then validate and launch.",
     )
 
     panels, orphan_beds = discover_reference_panels()

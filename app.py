@@ -1,4 +1,4 @@
-"""Streamlit entrypoint for the CVG_Amplicon_Flow launcher UI."""
+"""Streamlit entrypoint for CVG Workflow Hub (multi-app router)."""
 
 from __future__ import annotations
 
@@ -12,21 +12,14 @@ _WORKSPACE_ROOT = Path(__file__).resolve().parent.parent
 if str(_WORKSPACE_ROOT) not in sys.path:
     sys.path.insert(0, str(_WORKSPACE_ROOT))
 
-from workflow_ui.core.paths import configure_paths
-from workflow_ui.core.results import ensure_static_results_link
+from WorkflowHub.apps import amplicon_flow
+from WorkflowHub.common.assets import load_styles
+from WorkflowHub.common.home import render_home_page
 
-configure_paths(sys.argv[1:])
-ensure_static_results_link()
-
-from workflow_ui.views.common import load_styles
-from workflow_ui.views.monitor import render_monitor_page
-from workflow_ui.views.new_run import render_new_run_page
-from workflow_ui.views.reports import render_reports_page
-from workflow_ui.views.settings import render_settings_page
-from workflow_ui.views.sidebar import render_sidebar
+amplicon_flow.configure_app(sys.argv[1:])
 
 st.set_page_config(
-    page_title="CVG Amplicon Flow",
+    page_title="CVG Workflow Hub",
     page_icon="🧬",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -34,17 +27,17 @@ st.set_page_config(
 
 load_styles()
 
-PAGES = {
-    "New Run": render_new_run_page,
-    "Monitor": render_monitor_page,
-    "Reports": render_reports_page,
-    "Settings": render_settings_page,
+APPS = {
+    "amplicon_flow": amplicon_flow.render_app,
 }
 
 
 def main() -> None:
-    page = render_sidebar()
-    renderer = PAGES.get(page, render_new_run_page)
+    active_app = st.session_state.get("active_app")
+    renderer = APPS.get(active_app)
+    if renderer is None:
+        render_home_page()
+        return
     renderer()
 
 

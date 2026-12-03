@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from workflow_ui.core.paths import get_paths
+from WorkflowHub.apps.amplicon_flow.core.paths import get_paths
 
 PATH_KEYS = {"sample_sheet", "res_dir"}
 _KEY_LINE_RE = re.compile(r"^([A-Za-z0-9_.-]+)\s*:\s*(.*)$")
