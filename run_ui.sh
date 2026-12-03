@@ -20,7 +20,7 @@ if [[ $# -gt 0 && "$1" =~ ^[0-9]+$ ]]; then
   shift
 fi
 
-ENV_NAME="${CVG_UI_CONDA_ENV:-cvg_amp_flow_ui}"
+ENV_NAME="${CVG_UI_CONDA_ENV:-workflow_hub}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORKSPACE_ROOT="${CVG_WORKSPACE_ROOT:-$(cd "${SCRIPT_DIR}/.." && pwd)}"
 
@@ -43,17 +43,18 @@ if [[ $# -gt 0 ]]; then
   EXTRA_APP_ARGS=(-- "$@")
 fi
 
-ENV_BIN="${HOME}/.conda/envs/${ENV_NAME}/bin"
-if [[ -x "${ENV_BIN}/streamlit" ]]; then
-  export PATH="${ENV_BIN}:${PATH}"
-  exec "${ENV_BIN}/streamlit" run "${SCRIPT_DIR}/app.py" \
-    --server.address 127.0.0.1 \
-    --server.port "${PORT}" \
-    --server.headless true \
-    --server.enableStaticServing true \
-    --browser.gatherUsageStats false \
-    "${EXTRA_APP_ARGS[@]}"
-fi
+for ENV_BIN in "${HOME}/.conda/envs/${ENV_NAME}/bin" "/opt/miniconda3/envs/${ENV_NAME}/bin"; do
+  if [[ -x "${ENV_BIN}/streamlit" ]]; then
+    export PATH="${ENV_BIN}:${PATH}"
+    exec "${ENV_BIN}/streamlit" run "${SCRIPT_DIR}/app.py" \
+      --server.address 127.0.0.1 \
+      --server.port "${PORT}" \
+      --server.headless true \
+      --server.enableStaticServing true \
+      --browser.gatherUsageStats false \
+      "${EXTRA_APP_ARGS[@]}"
+  fi
+done
 
 if ! command -v conda >/dev/null 2>&1; then
   echo "Error: Conda environment '${ENV_NAME}' not found and 'conda' is not in PATH." >&2

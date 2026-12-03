@@ -21,19 +21,22 @@ from WorkflowHub.apps.amplicon_flow.core.paths import (
     make_run_id,
     write_json_atomic,
 )
+from WorkflowHub.apps.amplicon_flow.run_wrapper import wrap_command_with_conda_env
 
 SNAKEMAKE_PROGRESS_RE = re.compile(r"(\d+)\s+of\s+(\d+)\s+steps\s+\((\d+)%\)\s+done")
 SNAKEMAKE_TOTAL_JOBS_RE = re.compile(r"^\s*total\s+(\d+)\s*$", re.MULTILINE)
 
 
 def find_snakemake_executable() -> str:
-    """Find snakemake executable (prefer active env, fall back to known conda envs)."""
+    """Find snakemake executable when running without an explicit Conda env activation."""
+    paths = get_paths()
+    if paths.snakemake_conda_env:
+        return "snakemake"
     found = shutil.which("snakemake")
     if found:
         return found
     for candidate in (
         Path(sys.executable).parent / "snakemake",
-        Path.home() / ".conda" / "envs" / "cvg_amp_flow_ui" / "bin" / "snakemake",
         Path.home() / ".conda" / "envs" / "cvg_amp_flow_base" / "bin" / "snakemake",
     ):
         if candidate.is_file() and os.access(candidate, os.X_OK):
@@ -80,12 +83,13 @@ def run_snakemake_sync(
     notemp: bool = False,
     timeout_sec: int = 180,
 ) -> tuple[int, str, dict[str, Any]]:
-    """Run Snakemake synchronously (for dry-run or unlock) and parse summary."""
+    """Run Snakemake synchronously (for dry-run or unlock) inside its Conda env."""
     paths = get_paths()
     cmd = build_snakemake_command(cores=cores, dry_run=dry_run, unlock=unlock, notemp=notemp)
     try:
+        exec_cmd = wrap_command_with_conda_env(cmd, paths.snakemake_conda_env)
         proc = subprocess.run(
-            cmd,
+            exec_cmd,
             cwd=str(paths.workspace_root),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -100,6 +104,9 @@ def run_snakemake_sync(
     except FileNotFoundError:
         output = f"Snakemake executable not found: {cmd[0]}"
         returncode = 127
+    except Exception as exc:
+        output = f"Could not invoke Snakemake: {exc}"
+        returncode = 1
 
     total_jobs = None
     m_total = SNAKEMAKE_TOTAL_JOBS_RE.search(output)
@@ -272,6 +279,7 @@ def start_full_run(
                 "res_dir": str(res_dir),
                 "cores": cores,
                 "notemp": bool(notemp),
+                "conda_env": paths.snakemake_conda_env,
                 "status": "running",
                 "started_at": datetime.now(timezone.utc).isoformat(),
                 "command": snakemake_cmd,
@@ -289,9 +297,10 @@ def start_full_run(
                 str(log_file),
                 "--cwd",
                 str(paths.workspace_root),
-                "--",
-                *snakemake_cmd,
             ]
+            if paths.snakemake_conda_env:
+                wrapper_cmd.extend(["--conda-env", paths.snakemake_conda_env])
+            wrapper_cmd.extend(["--", *snakemake_cmd])
 
             with (run_meta_dir / "wrapper.stderr.log").open("a", encoding="utf-8") as err_handle:
                 proc = subprocess.Popen(

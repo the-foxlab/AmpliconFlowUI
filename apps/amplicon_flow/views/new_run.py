@@ -526,6 +526,8 @@ def _render_launch_card(
             )
 
         preview_cmd = " ".join(build_snakemake_command(cores=cores, dry_run=False, notemp=notemp))
+        if paths.snakemake_conda_env:
+            preview_cmd = f"conda activate {paths.snakemake_conda_env} && {preview_cmd}"
         with st.expander("Snakemake command", expanded=False):
             st.code(preview_cmd, language="bash")
 

@@ -222,5 +222,6 @@ def render_settings_page() -> None:
             {"Setting": "ResPro DB dir", "Path": str(paths.respro_dir)},
             {"Setting": "Sample sheets dir", "Path": str(paths.sample_sheets_dir)},
             {"Setting": "Results directory", "Path": str(paths.results_dir)},
+            {"Setting": "Snakemake Conda env", "Path": paths.snakemake_conda_env or "(active PATH)"},
         ]
         st.dataframe(pd.DataFrame(path_rows), hide_index=True, use_container_width=True)

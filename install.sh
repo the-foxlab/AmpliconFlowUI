@@ -5,9 +5,14 @@ set -euo pipefail
 #
 # Creates the expected directory structure in the current working directory
 # (or an optional target directory), clones the CVG_Amplicon_Flow Snakemake
-# pipeline, seeds an initial config.yaml if absent, and creates the Conda
-# environment. Existing files, directories, repositories, and Conda
-# environments are never overwritten.
+# pipeline, seeds an initial config.yaml if absent, and creates both separated
+# Conda environments:
+#   1. Web UI environment (default: workflow_hub) from WorkflowHub/environment_ui.yaml
+#   2. AmpliconFlow Snakemake environment (default: cvg_amp_flow_base) from
+#      pipelines/CVG_Amplicon_Flow/requirements/requirements_base_env.yaml
+#
+# Existing files, directories, repositories, and Conda environments are never
+# overwritten.
 #
 # Usage:
 #   ./WorkflowHub/install.sh [TARGET_DIR]
@@ -16,8 +21,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TARGET_DIR="$(pwd)"
 REPO_URL="${AMPLICONFLOW_REPO_URL:-https://github.com/the-foxlab/CVG_Amplicon_Flow.git}"
-ENV_NAME="${CVG_UI_CONDA_ENV:-cvg_amp_flow_ui}"
-ENV_FILE="${SCRIPT_DIR}/environment_ui.yaml"
+UI_ENV_NAME="${CVG_UI_CONDA_ENV:-workflow_hub}"
+SNAKEMAKE_ENV_NAME="${CVG_SNAKEMAKE_ENV:-cvg_amp_flow_base}"
+UI_ENV_FILE="${SCRIPT_DIR}/environment_ui.yaml"
 SKIP_CLONE=false
 SKIP_CONDA=false
 
@@ -26,17 +32,20 @@ usage() {
 Usage: $(basename "$0") [OPTIONS] [TARGET_DIR]
 
 Set up the CVG Workflow Hub workspace structure in TARGET_DIR (default: current
-working directory), clone the AmpliconFlow pipeline, and create the Conda env.
-Never overwrites existing directories, files, repositories, or environments.
+working directory), clone the AmpliconFlow pipeline, and create the separated
+UI and Snakemake Conda environments. Never overwrites existing directories,
+files, repositories, or environments.
 
 Options:
-  --dir PATH          Target workspace directory (default: current working dir)
-  --repo-url URL      Git repository URL for CVG_Amplicon_Flow
-                      (default: ${REPO_URL})
-  --env-name NAME     Conda environment name (default: ${ENV_NAME})
-  --skip-clone        Skip git cloning CVG_Amplicon_Flow
-  --skip-conda        Skip Conda environment creation
-  -h, --help          Show this help message
+  --dir PATH              Target workspace directory (default: current working dir)
+  --repo-url URL          Git repository URL for CVG_Amplicon_Flow
+                          (default: ${REPO_URL})
+  --ui-env NAME           UI Conda environment name (default: ${UI_ENV_NAME})
+  --env-name NAME         Alias for --ui-env
+  --snakemake-env NAME    AmpliconFlow Snakemake Conda env (default: ${SNAKEMAKE_ENV_NAME})
+  --skip-clone            Skip git cloning CVG_Amplicon_Flow
+  --skip-conda            Skip Conda environment creation
+  -h, --help              Show this help message
 EOF
 }
 
@@ -50,8 +59,12 @@ while [[ $# -gt 0 ]]; do
       REPO_URL="$2"
       shift 2
       ;;
-    --env-name)
-      ENV_NAME="$2"
+    --ui-env|--env-name)
+      UI_ENV_NAME="$2"
+      shift 2
+      ;;
+    --snakemake-env)
+      SNAKEMAKE_ENV_NAME="$2"
       shift 2
       ;;
     --skip-clone)
@@ -133,7 +146,29 @@ else
   echo "  [info]   No default workflow config.yaml found yet; skipping initial config seed"
 fi
 
-# 4. Create Conda environment (no overwrite)
+# 4. Create separated Conda environments (no overwrite)
+ensure_conda_env() {
+  local env_name="$1"
+  local env_file="$2"
+  local label="$3"
+
+  local env_exists=false
+  if [[ -d "${HOME}/.conda/envs/${env_name}" ]]; then
+    env_exists=true
+  elif conda env list 2>/dev/null | awk '!/^#/ && NF {print $1}' | grep -Fxq "${env_name}"; then
+    env_exists=true
+  fi
+
+  if [[ "${env_exists}" == true ]]; then
+    echo "  [skip]   ${label} Conda environment '${env_name}' already exists (not overwritten)"
+  elif [[ ! -f "${env_file}" ]]; then
+    echo "  [info]   ${label} environment spec not found (skipping): ${env_file}"
+  else
+    echo "  [create] Creating ${label} Conda environment '${env_name}' from ${env_file}"
+    conda env create -n "${env_name}" -f "${env_file}"
+  fi
+}
+
 if [[ "${SKIP_CONDA}" == true ]]; then
   echo "  [skip]   Conda setup skipped (--skip-conda)"
 else
@@ -146,23 +181,11 @@ else
     exit 1
   fi
 
-  ENV_EXISTS=false
-  if [[ -d "${HOME}/.conda/envs/${ENV_NAME}" ]]; then
-    ENV_EXISTS=true
-  elif conda env list 2>/dev/null | awk '!/^#/ && NF {print $1}' | grep -Fxq "${ENV_NAME}"; then
-    ENV_EXISTS=true
-  fi
-
-  if [[ "${ENV_EXISTS}" == true ]]; then
-    echo "  [skip]   Conda environment '${ENV_NAME}' already exists (not overwritten)"
-  else
-    if [[ ! -f "${ENV_FILE}" ]]; then
-      echo "Error: Conda environment file not found: ${ENV_FILE}" >&2
-      exit 1
-    fi
-    echo "  [create] Creating Conda environment '${ENV_NAME}' from ${ENV_FILE}"
-    conda env create -n "${ENV_NAME}" -f "${ENV_FILE}"
-  fi
+  ensure_conda_env "${UI_ENV_NAME}" "${UI_ENV_FILE}" "UI"
+  ensure_conda_env \
+    "${SNAKEMAKE_ENV_NAME}" \
+    "${PIPELINE_DIR}/requirements/requirements_base_env.yaml" \
+    "AmpliconFlow Snakemake"
 fi
 
 echo ""

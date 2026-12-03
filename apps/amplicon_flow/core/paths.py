@@ -43,6 +43,7 @@ class ProjectPaths:
     ui_static_link: Path
     ui_runs_dir: Path
     max_cores: int = 45
+    snakemake_conda_env: str = "cvg_amp_flow_base"
 
     def display_rel(self, path: Path) -> str:
         """Return path relative to workspace_root when inside it, else absolute."""
@@ -82,6 +83,7 @@ def build_project_paths(
     parser.add_argument("--config-file", default=None)
     parser.add_argument("--results-dir", default=None)
     parser.add_argument("--max-cores", type=int, default=None)
+    parser.add_argument("--snakemake-env", default=None)
 
     args, _ = parser.parse_known_args(list(argv) if argv is not None else [])
 
@@ -178,6 +180,11 @@ def build_project_paths(
     except (TypeError, ValueError):
         max_cores = 45
 
+    raw_snakemake_env = _pick(args.snakemake_env, "CVG_SNAKEMAKE_ENV", "snakemake_conda_env")
+    snakemake_conda_env = (
+        str(raw_snakemake_env).strip() if raw_snakemake_env is not None else "cvg_amp_flow_base"
+    )
+
     return ProjectPaths(
         workspace_root=workspace_root,
         snakefile=snakefile,
@@ -193,6 +200,7 @@ def build_project_paths(
         ui_static_link=UI_DIR / "static",
         ui_runs_dir=UI_DIR / ".runs",
         max_cores=max_cores,
+        snakemake_conda_env=snakemake_conda_env,
     )
 
 
