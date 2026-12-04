@@ -2,9 +2,57 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import streamlit as st
 
 RESISTANCE_PROFILER_URL = "https://resistanceprofiler.uniklinik-freiburg.de/"
+
+
+@dataclass(frozen=True)
+class _HubTile:
+    key: str
+    title: str
+    face_html: str
+    description: str
+    app_id: str | None = None
+    external_url: str | None = None
+
+
+HUB_TILES: tuple[_HubTile, ...] = (
+    _HubTile(
+        key="amplicon_flow",
+        title="AmpliconFlow",
+        face_html="AMPLICONFLOW",
+        description=(
+            "Scan paired FASTQ sequencing runs, assign target reference panels and ResPro "
+            "databases per sample, launch and monitor Snakemake runs, and browse interactive "
+            "summary reports."
+        ),
+        app_id="amplicon_flow",
+    ),
+    _HubTile(
+        key="resistance_profiler",
+        title="ResistanceProfiler Online",
+        face_html='RESISTANCEPROFILER<br>ONLINE <span class="hub-ext-arrow">↗</span>',
+        description=(
+            "External web portal hosted by Universitätsklinikum Freiburg for viral "
+            "antiviral resistance profiling. Opens in a new browser tab."
+        ),
+        external_url=RESISTANCE_PROFILER_URL,
+    ),
+    _HubTile(
+        key="sample_sheet_generator",
+        title="Illumina Sample Sheet Generator",
+        face_html="ILLUMINA SAMPLE<br>SHEET GENERATOR",
+        description=(
+            "Build, validate, and export Illumina MiSeq i100 Series Sample Sheet v2 files "
+            "using an interactive 96-well index plate selector, bulk sample-name paste, "
+            "and auto-synced BCL Convert settings."
+        ),
+        app_id="sample_sheet_generator",
+    ),
+)
 
 
 def _open_app(app_id: str) -> None:
@@ -44,6 +92,34 @@ def _apply_home_canvas() -> None:
     )
 
 
+def _render_tile(tile: _HubTile) -> None:
+    with st.container(key=f"hub_tile_{tile.key}"):
+        link_overlay = (
+            f'<a class="hub-tile-link-overlay" href="{tile.external_url}" target="_blank" '
+            f'rel="noopener noreferrer" aria-label="Open {tile.title} in a new tab"></a>'
+            if tile.external_url
+            else ""
+        )
+        st.markdown(
+            f'{link_overlay}<div class="hub-tile-face">'
+            f'<div class="hub-card-title">{tile.face_html}</div></div>',
+            unsafe_allow_html=True,
+        )
+        if tile.app_id:
+            st.button(
+                tile.title,
+                key=f"open_app_{tile.app_id}",
+                width="stretch",
+                on_click=_open_app,
+                args=(tile.app_id,),
+            )
+        with st.popover("", icon=":material/info:", type="tertiary", key=f"info_{tile.key}"):
+            st.markdown(f"**{tile.title}**")
+            st.caption(tile.description)
+            if tile.external_url:
+                st.caption(tile.external_url)
+
+
 def render_home_page() -> None:
     """Render the CVG Workflow Hub start page with centered frosted-glass tiles."""
     _apply_home_canvas()
@@ -58,87 +134,6 @@ def render_home_page() -> None:
         unsafe_allow_html=True,
     )
 
-    col_amp, col_respro, col_sheet = st.columns(3, gap="large")
-
-    with col_amp:
-        with st.container(key="hub_tile_amplicon_flow"):
-            st.markdown(
-                """
-                <div class="hub-tile-face">
-                  <div class="hub-card-title">AMPLICONFLOW</div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-            st.button(
-                "AmpliconFlow",
-                key="open_app_amplicon_flow",
-                width="stretch",
-                on_click=_open_app,
-                args=("amplicon_flow",),
-            )
-            with st.popover("", icon=":material/info:", type="tertiary", key="info_amplicon_flow"):
-                st.markdown("**AmpliconFlow**")
-                st.caption(
-                    "Scan paired FASTQ sequencing runs, assign target reference panels and ResPro "
-                    "databases per sample, launch and monitor Snakemake runs, and browse interactive "
-                    "summary reports."
-                )
-
-    with col_respro:
-        with st.container(key="hub_tile_resistance_profiler"):
-            st.markdown(
-                f"""
-                <a class="hub-tile-link-overlay"
-                   href="{RESISTANCE_PROFILER_URL}"
-                   target="_blank"
-                   rel="noopener noreferrer"
-                   aria-label="Open ResistanceProfiler Online in a new tab"></a>
-                <div class="hub-tile-face">
-                  <div class="hub-card-title">RESISTANCEPROFILER<br>ONLINE <span class="hub-ext-arrow">↗</span></div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-            with st.popover(
-                "",
-                icon=":material/info:",
-                type="tertiary",
-                key="info_resistance_profiler",
-            ):
-                st.markdown("**ResistanceProfiler Online**")
-                st.caption(
-                    "External web portal hosted by Universitätsklinikum Freiburg for viral "
-                    "antiviral resistance profiling. Opens in a new browser tab."
-                )
-                st.caption(RESISTANCE_PROFILER_URL)
-
-    with col_sheet:
-        with st.container(key="hub_tile_sample_sheet_generator"):
-            st.markdown(
-                """
-                <div class="hub-tile-face">
-                  <div class="hub-card-title">ILLUMINA SAMPLE<br>SHEET GENERATOR</div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-            st.button(
-                "Illumina Sample Sheet Generator",
-                key="open_app_sample_sheet_generator",
-                width="stretch",
-                on_click=_open_app,
-                args=("sample_sheet_generator",),
-            )
-            with st.popover(
-                "",
-                icon=":material/info:",
-                type="tertiary",
-                key="info_sample_sheet_generator",
-            ):
-                st.markdown("**Illumina Sample Sheet Generator**")
-                st.caption(
-                    "Build, validate, and export Illumina MiSeq i100 Series Sample Sheet v2 files "
-                    "using an interactive 96-well index plate selector, bulk sample-name paste, "
-                    "and auto-synced BCL Convert settings."
-                )
+    for col, tile in zip(st.columns(len(HUB_TILES), gap="large"), HUB_TILES):
+        with col:
+            _render_tile(tile)

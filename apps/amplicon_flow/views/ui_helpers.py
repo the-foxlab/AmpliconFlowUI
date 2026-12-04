@@ -20,6 +20,7 @@ from WorkflowHub.apps.amplicon_flow.core.paths import (
 from WorkflowHub.apps.amplicon_flow.core.runner import get_active_run, parse_snakemake_progress
 from WorkflowHub.common.assets import SAVE_AS_TEMPLATE_PATH
 from WorkflowHub.common.formatters import format_elapsed
+from WorkflowHub.common.ui import render_page_header as _render_shared_header
 
 
 def render_save_as_button(zip_url: str, file_name: str, label: str) -> None:
@@ -34,7 +35,6 @@ def render_save_as_button(zip_url: str, file_name: str, label: str) -> None:
 
 
 def status_pill_html(status: str) -> str:
-    s = status.lower()
     cls = {
         "running": "pill-running",
         "cancelling": "pill-cancelling",
@@ -42,7 +42,7 @@ def status_pill_html(status: str) -> str:
         "failed": "pill-failed",
         "cancelled": "pill-cancelled",
         "interrupted": "pill-failed",
-    }.get(s, "pill-idle")
+    }.get(status.lower(), "pill-idle")
     return f'<span class="status-pill {cls}">{html.escape(status.upper())}</span>'
 
 
@@ -117,22 +117,26 @@ def _render_top_status_bar_live() -> None:
 
 def render_top_status_bar() -> None:
     """Render the compact run status bar aligned in the top-right of AmpliconFlow."""
-    active = get_active_run()
-    if active:
+    if get_active_run():
         _render_top_status_bar_live()
     else:
         _render_status_bar_markup(None)
 
 
-def render_page_header(title: str, subtitle: str, *, subtitle_is_html: bool = False) -> None:
-    """Render page title/subtitle on the left and live run status bar on the top right."""
-    hdr_l, hdr_r = st.columns([2.8, 2.0], vertical_alignment="top")
-    with hdr_l:
-        st.title(title)
-        sub_html = subtitle if subtitle_is_html else html.escape(subtitle)
-        st.markdown(f'<div class="page-subtitle">{sub_html}</div>', unsafe_allow_html=True)
-    with hdr_r:
-        render_top_status_bar()
+def render_page_header(
+    title: str,
+    subtitle: str,
+    *,
+    subtitle_is_html: bool = False,
+    show_status_bar: bool = True,
+) -> None:
+    """Render page title/subtitle on the left and optional live run status bar on the top right."""
+    _render_shared_header(
+        title,
+        subtitle,
+        subtitle_is_html=subtitle_is_html,
+        right_slot=render_top_status_bar if show_status_bar else None,
+    )
 
 
 def rows_to_dataframe(rows: list[dict[str, Any]]) -> pd.DataFrame:
@@ -157,14 +161,14 @@ def rows_to_dataframe(rows: list[dict[str, Any]]) -> pd.DataFrame:
 
 
 def sync_fastq_lookup(df: pd.DataFrame) -> None:
-    lookup = st.session_state.setdefault("fastq_lookup", {})
+    lookup = st.session_state.setdefault("af_fastq_lookup", {})
     for row in df.itertuples(index=False):
         if row.r1_file and row.r1:
             lookup[(row.r1_file, row.r2_file)] = (row.r1, row.r2)
 
 
 def df_to_rows(df: pd.DataFrame) -> list[dict[str, Any]]:
-    lookup: dict[tuple[str, str], tuple[str, str]] = st.session_state.get("fastq_lookup", {})
+    lookup: dict[tuple[str, str], tuple[str, str]] = st.session_state.get("af_fastq_lookup", {})
     rows: list[dict[str, Any]] = []
     for row in df.to_dict(orient="records"):
         r1 = str(row.get("r1") or "")
@@ -181,7 +185,7 @@ def get_or_create_draft_run_id(base_name: str) -> str:
     """Reuse a draft run_id across Dry-Run -> Start for the same base_name, resetting on launch."""
     results_root = get_paths().results_dir
     clean_base = sanitize_run_name(display_run_name(base_name))
-    draft = st.session_state.get("draft_run")
+    draft = st.session_state.get("af_draft_run")
     if (
         isinstance(draft, dict)
         and draft.get("base_name") == clean_base
@@ -190,5 +194,5 @@ def get_or_create_draft_run_id(base_name: str) -> str:
     ):
         return str(draft["run_id"])
     new_id = make_run_id(clean_base)
-    st.session_state["draft_run"] = {"base_name": clean_base, "run_id": new_id}
+    st.session_state["af_draft_run"] = {"base_name": clean_base, "run_id": new_id}
     return new_id

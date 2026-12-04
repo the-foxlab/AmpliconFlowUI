@@ -15,56 +15,57 @@ from WorkflowHub.apps.sample_sheet_generator.core.generator import (
     RunSettings,
     compute_override_cycles,
     detect_cycle_preset,
-    generate_sample_sheet_csv,
 )
 from WorkflowHub.apps.sample_sheet_generator.core.plates import IndexPlate
-from WorkflowHub.apps.sample_sheet_generator.core.validation import validate_sample_sheet
 from WorkflowHub.apps.sample_sheet_generator.views.state import (
-    build_sample_records,
+    evaluate_current_sheet,
     navigate_to,
+    render_download_csv_button,
 )
+from WorkflowHub.common.ui import render_page_header, render_step_header
+
+
+def _reset_override_to_auto() -> None:
+    settings: RunSettings = st.session_state["ssg_settings"]
+    settings.override_cycles_manual = False
+    settings.override_cycles = ""
+    st.session_state["ssg_opt_manual_override_cb"] = False
 
 
 def render_step_options(active_plate: IndexPlate) -> None:
     """Render Step 3 (Primary run parameters + collapsible optional MiSeq i100+ settings)."""
     settings: RunSettings = st.session_state["ssg_settings"]
 
-    st.title("Run Options & BCL Convert Settings")
-    st.markdown(
-        '<div class="page-subtitle">'
-        "Verify the run name and sequencing cycles below. Advanced MiSeq i100 Series defaults are prefilled."
-        "</div>",
-        unsafe_allow_html=True,
+    render_page_header(
+        "Run Options & BCL Convert Settings",
+        "Verify the run name and sequencing cycles below. Advanced MiSeq i100 Series defaults are prefilled.",
     )
 
-    # Card 1: Primary / Always-Checked Settings
     with st.container(border=True):
-        st.markdown('<div class="step-label">Required · Always Verify</div>', unsafe_allow_html=True)
-        st.markdown("#### Run Identity & Sequencing Cycles")
+        render_step_header("Required · Always Verify", "Run Identity & Sequencing Cycles")
 
         top_l, top_r = st.columns([1.8, 2.2], vertical_alignment="bottom")
         with top_l:
-            run_name = st.text_input(
+            settings.run_name = st.text_input(
                 "RunName *",
                 value=settings.run_name,
                 placeholder="e.g. Run_195",
                 help="Stored in [Header] -> RunName. Avoid spaces or special punctuation.",
                 key="ssg_opt_run_name",
             )
-            settings.run_name = run_name
 
         with top_r:
             preset_names = list(CYCLE_KIT_PRESETS.keys())
-            detected_preset = detect_cycle_preset(settings.read1_cycles, settings.read2_cycles)
 
             def _on_preset_change() -> None:
-                selected = st.session_state.get("ssg_opt_cycle_preset")
-                pair = CYCLE_KIT_PRESETS.get(selected)
+                pair = CYCLE_KIT_PRESETS.get(st.session_state.get("ssg_opt_cycle_preset", ""))
                 if pair is not None:
                     st.session_state["ssg_settings"].read1_cycles = pair[0]
                     st.session_state["ssg_settings"].read2_cycles = pair[1]
 
-            st.session_state["ssg_opt_cycle_preset"] = detected_preset
+            st.session_state["ssg_opt_cycle_preset"] = detect_cycle_preset(
+                settings.read1_cycles, settings.read2_cycles
+            )
             st.selectbox(
                 "MiSeq i100 cycle kit preset",
                 options=preset_names,
@@ -125,17 +126,15 @@ def render_step_options(active_plate: IndexPlate) -> None:
             settings.index1_cycles,
             settings.index2_cycles,
         )
-        effective_override = settings.effective_override_cycles
         mode_badge = "Manual" if settings.override_cycles_manual else "Auto-synced"
         st.markdown(
             f'<div class="ssg-override-preview">'
             f'<span class="ssg-override-label">OverrideCycles ({mode_badge}):</span> '
-            f'<code>{html.escape(effective_override)}</code>'
+            f'<code>{html.escape(settings.effective_override_cycles)}</code>'
             f"</div>",
             unsafe_allow_html=True,
         )
 
-    # Card 2: Optional / Advanced Settings (collapsed by default)
     with st.expander("Optional / Advanced Settings (prefilled for MiSeq i100 Series)", expanded=False):
         st.markdown("**`[Header]` Settings**")
         h1, h2, h3, h4 = st.columns([0.8, 1.3, 1.2, 1.0])
@@ -243,7 +242,6 @@ def render_step_options(active_plate: IndexPlate) -> None:
             key="ssg_opt_manual_override_cb",
         )
         if manual_override and not settings.override_cycles_manual:
-            # Seed manual box with current auto value on first enable.
             settings.override_cycles = auto_override
         settings.override_cycles_manual = manual_override
 
@@ -257,11 +255,12 @@ def render_step_options(active_plate: IndexPlate) -> None:
                     help="Example: R1:Y151;I1:I8;I2:I8;R2:Y151 or R1:Y301;I1:I10;I2:I10;R2:Y301",
                 )
             with ov_rst_col:
-                if st.button("Reset to Auto", key="ssg_reset_override_btn", width="stretch"):
-                    settings.override_cycles_manual = False
-                    settings.override_cycles = ""
-                    st.session_state["ssg_opt_manual_override_cb"] = False
-                    st.rerun()
+                st.button(
+                    "Reset to Auto",
+                    key="ssg_reset_override_btn",
+                    width="stretch",
+                    on_click=_reset_override_to_auto,
+                )
         else:
             st.text_input(
                 "Auto-computed OverrideCycles",
@@ -270,18 +269,7 @@ def render_step_options(active_plate: IndexPlate) -> None:
                 help="Automatically reflects Read1Cycles, Index1Cycles, Index2Cycles, and Read2Cycles.",
             )
 
-    # Live Validation Summary + Review & Download Action Bar
-    records = build_sample_records(active_plate)
-    validation = validate_sample_sheet(
-        settings,
-        records,
-        plate_index2_orientation=active_plate.index2_orientation,
-    )
-    csv_text = generate_sample_sheet_csv(
-        settings,
-        records,
-        plate_index2_orientation=active_plate.index2_orientation,
-    )
+    _, records, validation, csv_text = evaluate_current_sheet(active_plate)
 
     if validation.errors:
         with st.container(border=True):
@@ -291,23 +279,13 @@ def render_step_options(active_plate: IndexPlate) -> None:
                 + (f"\n- …and {len(validation.errors) - 8} more (see Review)." if len(validation.errors) > 8 else "")
             )
     elif validation.warnings:
-        st.warning(
-            "**Advisory warning(s):**\n\n" + "\n".join(f"- {w}" for w in validation.warnings)
-        )
+        st.warning("**Advisory warning(s):**\n\n" + "\n".join(f"- {w}" for w in validation.warnings))
     else:
-        st.success(
-            f"All MiSeq i100 Series v2 validation checks passed ({len(records)} sample(s) ready)."
-        )
+        st.success(f"All MiSeq i100 Series v2 validation checks passed ({len(records)} sample(s) ready).")
 
     act_back, _, act_review, act_dl = st.columns([1.3, 0.7, 1.35, 1.45])
     with act_back:
-        st.button(
-            "← Back to Samples",
-            key="ssg_step3_back",
-            width="stretch",
-            on_click=navigate_to,
-            args=("samples",),
-        )
+        st.button("← Back to Samples", key="ssg_step3_back", width="stretch", on_click=navigate_to, args=("samples",))
     with act_review:
         st.button(
             "Review Plain Text",
@@ -318,14 +296,4 @@ def render_step_options(active_plate: IndexPlate) -> None:
             args=("review",),
         )
     with act_dl:
-        st.download_button(
-            "Download SampleSheet.csv",
-            data=csv_text,
-            file_name="SampleSheet.csv",
-            mime="text/csv",
-            type="primary",
-            icon=":material/download:",
-            width="stretch",
-            disabled=not validation.is_valid,
-            key="ssg_step3_download",
-        )
+        render_download_csv_button(csv_text, is_valid=validation.is_valid, key="ssg_step3_download")

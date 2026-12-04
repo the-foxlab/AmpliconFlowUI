@@ -19,9 +19,15 @@ import signal
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+# Allow running directly as a standalone subprocess script.
+_WORKSPACE_ROOT = Path(__file__).resolve().parents[3]
+if str(_WORKSPACE_ROOT) not in sys.path:
+    sys.path.insert(0, str(_WORKSPACE_ROOT))
+
+from WorkflowHub.common.io import utc_now_iso, write_json_atomic
 
 GRACEFUL_SHUTDOWN_TIMEOUT_SEC = 20.0
 
@@ -36,8 +42,7 @@ def find_conda_sh() -> str | None:
     for exe in (os.environ.get("CONDA_EXE"), shutil.which("conda")):
         if exe:
             try:
-                base = Path(exe).resolve().parent.parent
-                candidates.append(base / "etc" / "profile.d" / "conda.sh")
+                candidates.append(Path(exe).resolve().parent.parent / "etc" / "profile.d" / "conda.sh")
             except OSError:
                 pass
 
@@ -96,16 +101,6 @@ def wrap_command_with_conda_env(cmd: list[str], conda_env: str | None) -> list[s
     ]
 
 
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
-
-
-def _write_status(status_path: Path, data: dict[str, Any]) -> None:
-    tmp_path = status_path.with_suffix(".json.tmp")
-    tmp_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    tmp_path.replace(status_path)
-
-
 def _kill_process_group(child: subprocess.Popen[str], sig: int) -> None:
     try:
         os.killpg(child.pid, sig)
@@ -127,9 +122,7 @@ def main() -> int:
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
 
-    cmd = args.command
-    if cmd and cmd[0] == "--":
-        cmd = cmd[1:]
+    cmd = args.command[1:] if args.command and args.command[0] == "--" else args.command
     if not cmd:
         print("No command provided to run_wrapper.py", file=sys.stderr)
         return 2
@@ -151,7 +144,7 @@ def main() -> int:
         {
             "wrapper_pid": os.getpid(),
             "status": "running",
-            "started_at": status.get("started_at") or _utc_now(),
+            "started_at": status.get("started_at") or utc_now_iso(),
             "command": cmd,
             "conda_env": conda_env,
             "log_file": str(log_path),
@@ -159,7 +152,7 @@ def main() -> int:
             "finished_at": None,
         }
     )
-    _write_status(status_path, status)
+    write_json_atomic(status_path, status)
 
     cancelled = False
     force_kill_requested = False
@@ -175,7 +168,7 @@ def main() -> int:
             cancel_requested_at = time.monotonic()
         status["status"] = "cancelling"
         try:
-            _write_status(status_path, status)
+            write_json_atomic(status_path, status)
         except Exception:
             pass
         if child is not None and child.poll() is None:
@@ -194,7 +187,7 @@ def main() -> int:
     forced_kill = False
     exit_code = 1
     with log_path.open("a", encoding="utf-8", buffering=1) as log_handle:
-        log_handle.write(f"[UI Wrapper] Started at {_utc_now()}\n")
+        log_handle.write(f"[UI Wrapper] Started at {utc_now_iso()}\n")
         log_handle.write(f"[UI Wrapper] Working dir: {args.cwd}\n")
         if conda_env:
             log_handle.write(f"[UI Wrapper] Conda env: {conda_env}\n")
@@ -206,17 +199,10 @@ def main() -> int:
         except Exception as exc:
             log_handle.write(f"[UI Wrapper] Failed to prepare Conda activation: {exc}\n")
             log_handle.flush()
-            status.update(
-                {
-                    "status": "failed",
-                    "exit_code": 1,
-                    "finished_at": _utc_now(),
-                }
-            )
-            _write_status(status_path, status)
+            status.update({"status": "failed", "exit_code": 1, "finished_at": utc_now_iso()})
+            write_json_atomic(status_path, status)
             return 1
 
-        # Put Snakemake in its own process group so force-stop cleans up all child tools.
         child = subprocess.Popen(
             exec_cmd,
             cwd=str(args.cwd),
@@ -226,7 +212,7 @@ def main() -> int:
             start_new_session=True,
         )
         status["child_pid"] = child.pid
-        _write_status(status_path, status)
+        write_json_atomic(status_path, status)
 
         while True:
             rc = child.poll()
@@ -246,7 +232,6 @@ def main() -> int:
                     break
             time.sleep(0.4)
 
-        # If Snakemake was force-killed, unlock the working directory automatically.
         if forced_kill and cmd:
             unlock_cmd = [c for c in cmd if c not in {"-n", "--notemp"}]
             if "--unlock" not in unlock_cmd:
@@ -254,9 +239,8 @@ def main() -> int:
             log_handle.write("[UI Wrapper] Running snakemake --unlock after force stop...\n")
             log_handle.flush()
             try:
-                exec_unlock = wrap_command_with_conda_env(unlock_cmd, conda_env)
                 subprocess.run(
-                    exec_unlock,
+                    wrap_command_with_conda_env(unlock_cmd, conda_env),
                     cwd=str(args.cwd),
                     stdout=log_handle,
                     stderr=subprocess.STDOUT,
@@ -266,18 +250,12 @@ def main() -> int:
             except Exception as exc:
                 log_handle.write(f"[UI Wrapper] Auto-unlock failed: {exc}\n")
 
-        log_handle.write(f"\n[UI Wrapper] Finished at {_utc_now()} with exit code {exit_code}\n")
+        log_handle.write(f"\n[UI Wrapper] Finished at {utc_now_iso()} with exit code {exit_code}\n")
         log_handle.flush()
 
     final_state = "cancelled" if cancelled else ("completed" if exit_code == 0 else "failed")
-    status.update(
-        {
-            "status": final_state,
-            "exit_code": exit_code,
-            "finished_at": _utc_now(),
-        }
-    )
-    _write_status(status_path, status)
+    status.update({"status": final_state, "exit_code": exit_code, "finished_at": utc_now_iso()})
+    write_json_atomic(status_path, status)
     return exit_code
 
 

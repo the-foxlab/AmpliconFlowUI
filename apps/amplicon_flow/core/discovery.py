@@ -21,9 +21,7 @@ class TargetPanel:
 
     @property
     def label(self) -> str:
-        if self.bed_path is not None:
-            return f"{self.name} (FASTA + BED)"
-        return f"{self.name} (FASTA only)"
+        return f"{self.name} (FASTA + BED)" if self.bed_path is not None else f"{self.name} (FASTA only)"
 
 
 @dataclass(frozen=True)
@@ -36,6 +34,44 @@ class RunFolderOption:
     source: str
 
 
+@dataclass(frozen=True)
+class InputCatalog:
+    """Bundled reference panels, BED files, and ResPro DBs for New Run views."""
+
+    panels: list[TargetPanel]
+    orphan_beds: list[Path]
+    all_beds: list[Path]
+    respro_dbs: list[Path]
+
+    @property
+    def panel_by_name(self) -> dict[str, TargetPanel]:
+        return {p.name: p for p in self.panels}
+
+    @property
+    def panel_names(self) -> list[str]:
+        return [p.name for p in self.panels]
+
+    @property
+    def panel_labels(self) -> dict[str, str]:
+        return {p.name: p.label for p in self.panels}
+
+    @property
+    def bed_by_name(self) -> dict[str, Path]:
+        return {b.name: b for b in self.all_beds}
+
+    @property
+    def bed_names(self) -> list[str]:
+        return [b.name for b in self.all_beds]
+
+    @property
+    def db_names(self) -> list[str]:
+        return [d.name for d in self.respro_dbs]
+
+    @property
+    def all_tags(self) -> list[str]:
+        return collect_initial_tags([*self.panel_names, *self.bed_names])
+
+
 def extract_initial_tag(name: str) -> str:
     """Return the initial tag before the first '_' (e.g. 'HSV_1_UL23.bed' -> 'HSV')."""
     stem = Path(name).stem
@@ -44,8 +80,7 @@ def extract_initial_tag(name: str) -> str:
 
 def collect_initial_tags(names: list[str]) -> list[str]:
     """Return sorted unique initial tags across filenames/stems."""
-    tags = {extract_initial_tag(n) for n in names if n}
-    return sorted(tags, key=str.lower)
+    return sorted({extract_initial_tag(n) for n in names if n}, key=str.lower)
 
 
 def discover_run_folders(fastq_root: Path | None = None) -> list[RunFolderOption]:
@@ -122,20 +157,16 @@ def discover_reference_panels(
     ref_dir: Path | None = None,
     bed_dir: Path | None = None,
 ) -> tuple[list[TargetPanel], list[Path]]:
-    """Pair reference FASTA files with matching-stem BED files.
-
-    Returns (panels, orphan_beds) where orphan_beds are BED files without an
-    identically named FASTA file in ref_dir.
-    """
+    """Pair reference FASTA files with matching-stem BED files."""
     p = get_paths()
     r_dir = ref_dir or p.ref_dir
     b_dir = bed_dir or p.bed_dir
 
-    beds_by_stem: dict[str, Path] = {}
-    if b_dir.is_dir():
-        for f in sorted(b_dir.iterdir()):
-            if f.is_file() and f.suffix.lower() == ".bed":
-                beds_by_stem[f.stem] = f
+    beds_by_stem = {
+        f.stem: f
+        for f in sorted(b_dir.iterdir())
+        if f.is_file() and f.suffix.lower() == ".bed"
+    } if b_dir.is_dir() else {}
 
     panels: list[TargetPanel] = []
     matched_bed_stems: set[str] = set()
@@ -167,6 +198,17 @@ def discover_respro_dbs(respro_dir: Path | None = None) -> list[Path]:
     if not d_dir.is_dir():
         return []
     return sorted(f for f in d_dir.iterdir() if f.is_file() and f.suffix.lower() == ".db")
+
+
+def discover_input_catalog() -> InputCatalog:
+    """Discover all reference panels, BED files, and ResPro DBs in one bundle."""
+    panels, orphan_beds = discover_reference_panels()
+    return InputCatalog(
+        panels=panels,
+        orphan_beds=orphan_beds,
+        all_beds=discover_all_beds(),
+        respro_dbs=discover_respro_dbs(),
+    )
 
 
 def discover_existing_sample_sheets(sheets_dir: Path | None = None) -> list[Path]:

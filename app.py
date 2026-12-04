@@ -16,7 +16,15 @@ from WorkflowHub.apps import amplicon_flow, sample_sheet_generator
 from WorkflowHub.common.assets import load_styles
 from WorkflowHub.common.home import render_home_page
 
-amplicon_flow.configure_app(sys.argv[1:])
+
+@st.cache_resource
+def _init_hub_apps(argv: tuple[str, ...]) -> bool:
+    """Run one-time startup configuration for hub apps once per server process."""
+    amplicon_flow.configure_app(argv)
+    return True
+
+
+_init_hub_apps(tuple(sys.argv[1:]))
 
 st.set_page_config(
     page_title="CVG Workflow Hub",

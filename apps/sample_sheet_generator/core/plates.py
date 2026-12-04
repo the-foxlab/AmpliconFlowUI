@@ -4,24 +4,26 @@ from __future__ import annotations
 
 import csv
 import io
-import os
 import re
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
 import yaml
 
+from WorkflowHub.common.io import sanitize_slug, write_text_atomic
+
 PLATE_ROWS: tuple[str, ...] = ("A", "B", "C", "D", "E", "F", "G", "H")
 PLATE_COLS: tuple[int, ...] = tuple(range(1, 13))
 
+DNA_RE = re.compile(r"^[ACGT]+$")
 _WELL_RE = re.compile(r"^([A-Ha-h])\s*0?([1-9]|1[0-2])$")
-_DNA_RE = re.compile(r"^[ACGT]+$")
-_SLUG_RE = re.compile(r"[^a-z0-9_-]+")
+
+DEFAULT_ADAPTER_READ1 = "AGATCGGAAGAGCACACGTCTGAACTCCAGTCA"
+DEFAULT_ADAPTER_READ2 = "AGATCGGAAGAGCGTCGTGTAGGGAAAGAGTGT"
+INDEX_ORIENTATIONS: tuple[str, ...] = ("Forward", "ReverseComplement")
 
 DEFAULT_PLATES_DIR = Path(__file__).resolve().parent.parent / "data" / "plates"
-
 TEMPLATE_HEADERS: tuple[str, ...] = ("Well", "I7_Index_ID", "Index", "I5_Index_ID", "Index2")
 
 
@@ -81,17 +83,18 @@ def ordered_wells() -> list[str]:
     return [f"{row}{col}" for col in PLATE_COLS for row in PLATE_ROWS]
 
 
+_WELL_RANK: dict[str, int] = {w: idx for idx, w in enumerate(ordered_wells())}
+
+
 def sort_wells(wells: Iterable[str]) -> list[str]:
     """Deduplicate and sort well IDs in column-major 96-well plate order."""
-    rank = {w: idx for idx, w in enumerate(ordered_wells())}
     normalized = {normalize_well_id(w) for w in wells}
-    return sorted(normalized, key=lambda w: rank[w])
+    return sorted(normalized, key=_WELL_RANK.__getitem__)
 
 
 def sanitize_plate_id(name: str) -> str:
     """Turn a user-provided plate name into a filesystem-safe identifier."""
-    slug = _SLUG_RE.sub("_", name.strip().lower()).strip("_-")
-    return slug or "custom_plate"
+    return sanitize_slug(name, lower=True, allow_dot=False, fallback="custom_plate")
 
 
 def apply_affix(
@@ -122,6 +125,38 @@ def apply_affix(
     return updated
 
 
+def _validate_well(
+    raw_well: str,
+    raw_i7: str,
+    raw_i5: str,
+    i7_name: str,
+    i5_name: str,
+    seen: dict[str, IndexWell],
+    context: str,
+) -> IndexWell:
+    well_id = normalize_well_id(raw_well)
+    if well_id in seen:
+        raise ValueError(f"{context}: duplicate well {well_id}.")
+    i7_seq = raw_i7.strip().upper()
+    i5_seq = raw_i5.strip().upper()
+    if not i7_seq or not DNA_RE.match(i7_seq):
+        raise ValueError(f"{context} (well {well_id}): invalid Index (i7) sequence {i7_seq!r} (only A/C/G/T allowed).")
+    if i5_seq and not DNA_RE.match(i5_seq):
+        raise ValueError(f"{context} (well {well_id}): invalid Index2 (i5) sequence {i5_seq!r} (only A/C/G/T allowed).")
+    return IndexWell(
+        well=well_id,
+        i7_name=i7_name.strip() or well_id,
+        i7_seq=i7_seq,
+        i5_name=i5_name.strip() or (well_id if i5_seq else ""),
+        i5_seq=i5_seq,
+    )
+
+
+def _normalize_orientation(value: str | None) -> str:
+    clean = str(value or "Forward").strip()
+    return clean if clean in INDEX_ORIENTATIONS else "Forward"
+
+
 def load_plate_yaml(path: Path, *, is_builtin: bool = True) -> IndexPlate:
     """Load and validate an IndexPlate definition from a YAML file."""
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -136,35 +171,20 @@ def load_plate_yaml(path: Path, *, is_builtin: bool = True) -> IndexPlate:
     for entry in raw_wells:
         if not isinstance(entry, dict):
             raise ValueError(f"Invalid well entry in {path.name}: {entry!r}")
-        well_id = normalize_well_id(str(entry.get("well", "")))
-        if well_id in wells:
-            raise ValueError(f"Duplicate well {well_id} in {path.name}.")
-        i7_seq = str(entry.get("i7_seq", "")).strip().upper()
-        i5_seq = str(entry.get("i5_seq", "")).strip().upper()
-        if not i7_seq or not _DNA_RE.match(i7_seq):
-            raise ValueError(f"Well {well_id} in {path.name} has invalid i7 sequence {i7_seq!r}.")
-        if i5_seq and not _DNA_RE.match(i5_seq):
-            raise ValueError(f"Well {well_id} in {path.name} has invalid i5 sequence {i5_seq!r}.")
-        wells[well_id] = IndexWell(
-            well=well_id,
-            i7_name=str(entry.get("i7_name") or well_id).strip(),
-            i7_seq=i7_seq,
-            i5_name=str(entry.get("i5_name") or (well_id if i5_seq else "")).strip(),
-            i5_seq=i5_seq,
+        well = _validate_well(
+            raw_well=str(entry.get("well", "")),
+            raw_i7=str(entry.get("i7_seq", "")),
+            raw_i5=str(entry.get("i5_seq", "")),
+            i7_name=str(entry.get("i7_name") or ""),
+            i5_name=str(entry.get("i5_name") or ""),
+            seen=wells,
+            context=path.name,
         )
+        wells[well.well] = well
 
-    i7_lengths = {len(w.i7_seq) for w in wells.values()}
-    i5_lengths = {len(w.i5_seq) for w in wells.values() if w.i5_seq}
-    default_i1 = next(iter(i7_lengths)) if len(i7_lengths) == 1 else max(i7_lengths)
-    default_i2 = (
-        (next(iter(i5_lengths)) if len(i5_lengths) == 1 else max(i5_lengths))
-        if i5_lengths
-        else 0
-    )
-
-    orientation = str(data.get("index2_orientation") or "Forward").strip()
-    if orientation not in ("Forward", "ReverseComplement"):
-        orientation = "Forward"
+    default_i1 = max(len(w.i7_seq) for w in wells.values())
+    i5_lengths = [len(w.i5_seq) for w in wells.values() if w.i5_seq]
+    default_i2 = max(i5_lengths) if i5_lengths else 0
 
     return IndexPlate(
         id=str(data.get("id") or path.stem).strip(),
@@ -175,11 +195,11 @@ def load_plate_yaml(path: Path, *, is_builtin: bool = True) -> IndexPlate:
         description=str(data.get("description") or "").strip(),
         index1_cycles=int(data.get("index1_cycles") or default_i1),
         index2_cycles=int(
-            data.get("index2_cycles") if data.get("index2_cycles") is not None else default_i2
+            data["index2_cycles"] if data.get("index2_cycles") is not None else default_i2
         ),
         adapter_read1=str(data.get("adapter_read1") or "").strip().upper(),
         adapter_read2=str(data.get("adapter_read2") or "").strip().upper(),
-        index2_orientation=orientation,
+        index2_orientation=_normalize_orientation(data.get("index2_orientation")),
         wells=wells,
         is_builtin=is_builtin,
         source_path=path,
@@ -189,19 +209,12 @@ def load_plate_yaml(path: Path, *, is_builtin: bool = True) -> IndexPlate:
 def discover_plates(plates_dir: Path | None = None) -> list[IndexPlate]:
     """Discover all built-in and custom saved index plates."""
     root = plates_dir or DEFAULT_PLATES_DIR
-    custom_dir = root / "custom"
-
     plates: list[IndexPlate] = []
-    if root.is_dir():
-        for path in sorted(root.glob("*.y*ml")):
-            if path.is_file():
-                plates.append(load_plate_yaml(path, is_builtin=True))
-
-    if custom_dir.is_dir():
-        for path in sorted(custom_dir.glob("*.y*ml")):
-            if path.is_file():
-                plates.append(load_plate_yaml(path, is_builtin=False))
-
+    for folder, is_builtin in ((root, True), (root / "custom", False)):
+        if folder.is_dir():
+            for path in sorted(folder.glob("*.y*ml")):
+                if path.is_file():
+                    plates.append(load_plate_yaml(path, is_builtin=is_builtin))
     return plates
 
 
@@ -212,8 +225,8 @@ def parse_plate_csv(
     vendor: str = "Custom",
     catalog_number: str = "",
     description: str = "",
-    adapter_read1: str = "AGATCGGAAGAGCACACGTCTGAACTCCAGTCA",
-    adapter_read2: str = "AGATCGGAAGAGCGTCGTGTAGGGAAAGAGTGT",
+    adapter_read1: str = DEFAULT_ADAPTER_READ1,
+    adapter_read2: str = DEFAULT_ADAPTER_READ2,
     index2_orientation: str = "Forward",
     plate_id: str | None = None,
 ) -> IndexPlate:
@@ -225,16 +238,14 @@ def parse_plate_csv(
     if not name.strip():
         raise ValueError("Plate name cannot be empty.")
 
-    cleaned_text = csv_text.lstrip("\ufeff")
-    lines = [ln for ln in cleaned_text.splitlines() if ln.strip()]
+    lines = [ln for ln in csv_text.lstrip("\ufeff").splitlines() if ln.strip()]
     if len(lines) < 2:
         raise ValueError(
             "CSV must contain a header row (Well,I7_Index_ID,Index,I5_Index_ID,Index2) and at least one well."
         )
 
     delimiter = ";" if lines[0].count(";") > lines[0].count(",") else ","
-    reader = csv.reader(io.StringIO("\n".join(lines)), delimiter=delimiter)
-    rows = list(reader)
+    rows = list(csv.reader(io.StringIO("\n".join(lines)), delimiter=delimiter))
     if len(rows) < 2:
         raise ValueError("CSV must contain a header row and at least one well row.")
 
@@ -244,51 +255,31 @@ def parse_plate_csv(
             "Invalid template headers. Expected columns: Well, I7_Index_ID, Index, I5_Index_ID, Index2."
         )
 
-    well_col = col_map["well"]
-    i7_seq_col = col_map["index"]
-    i7_name_col = col_map.get("i7_index_id")
-    i5_name_col = col_map.get("i5_index_id")
-    i5_seq_col = col_map.get("index2")
-
     wells: dict[str, IndexWell] = {}
     for row_num, row in enumerate(rows[1:], start=2):
         if not any(cell.strip() for cell in row):
             continue
 
-        def _cell(col_idx: int | None) -> str:
-            if col_idx is None or col_idx >= len(row):
-                return ""
-            return row[col_idx].strip()
+        def _cell(key: str) -> str:
+            col_idx = col_map.get(key)
+            return row[col_idx].strip() if col_idx is not None and col_idx < len(row) else ""
 
-        raw_well = _cell(well_col)
+        raw_well = _cell("well")
         if not raw_well:
             raise ValueError(f"Row {row_num}: missing well coordinate.")
+
         well_id = normalize_well_id(raw_well)
-        if well_id in wells:
-            raise ValueError(f"Row {row_num}: duplicate well {well_id}.")
-
-        i7_seq = _cell(i7_seq_col).upper()
-        if not i7_seq or not _DNA_RE.match(i7_seq):
-            raise ValueError(
-                f"Row {row_num} (well {well_id}): invalid Index sequence {i7_seq!r} (only A/C/G/T allowed)."
-            )
-
-        i5_seq = _cell(i5_seq_col).upper()
-        if i5_seq and not _DNA_RE.match(i5_seq):
-            raise ValueError(
-                f"Row {row_num} (well {well_id}): invalid Index2 sequence {i5_seq!r} (only A/C/G/T allowed)."
-            )
-
-        i7_name = _cell(i7_name_col) or f"i7_{well_id}"
-        i5_name = _cell(i5_name_col) or (f"i5_{well_id}" if i5_seq else "")
-
-        wells[well_id] = IndexWell(
-            well=well_id,
-            i7_name=i7_name,
-            i7_seq=i7_seq,
-            i5_name=i5_name,
-            i5_seq=i5_seq,
+        raw_i5 = _cell("index2")
+        well = _validate_well(
+            raw_well=well_id,
+            raw_i7=_cell("index"),
+            raw_i5=raw_i5,
+            i7_name=_cell("i7_index_id") or f"i7_{well_id}",
+            i5_name=_cell("i5_index_id") or (f"i5_{well_id}" if raw_i5 else ""),
+            seen=wells,
+            context=f"Row {row_num}",
         )
+        wells[well.well] = well
 
     if not wells:
         raise ValueError("No valid well rows were found in the uploaded CSV.")
@@ -304,13 +295,8 @@ def parse_plate_csv(
     if len(i5_lengths) > 1:
         raise ValueError(f"Inconsistent Index2 (i5) lengths across plate: {sorted(i5_lengths)}.")
 
-    orientation = (
-        index2_orientation if index2_orientation in ("Forward", "ReverseComplement") else "Forward"
-    )
-    clean_id = sanitize_plate_id(plate_id or name)
-
     return IndexPlate(
-        id=clean_id,
+        id=sanitize_plate_id(plate_id or name),
         name=name.strip(),
         vendor=vendor.strip(),
         catalog_number=catalog_number.strip(),
@@ -320,7 +306,7 @@ def parse_plate_csv(
         index2_cycles=next(iter(i5_lengths)) if i5_lengths else 0,
         adapter_read1=adapter_read1.strip().upper(),
         adapter_read2=adapter_read2.strip().upper(),
-        index2_orientation=orientation,
+        index2_orientation=_normalize_orientation(index2_orientation),
         wells=wells,
         is_builtin=False,
         source_path=None,
@@ -330,12 +316,9 @@ def parse_plate_csv(
 def save_custom_plate(plate: IndexPlate, custom_dir: Path | None = None) -> Path:
     """Persist a custom IndexPlate atomically to data/plates/custom/<id>.yaml."""
     target_dir = custom_dir or (DEFAULT_PLATES_DIR / "custom")
-    target_dir.mkdir(parents=True, exist_ok=True)
-
     safe_id = sanitize_plate_id(plate.id or plate.name)
     target_path = target_dir / f"{safe_id}.yaml"
 
-    ordered = sort_wells(plate.wells.keys())
     payload = {
         "id": safe_id,
         "name": plate.name,
@@ -356,21 +339,12 @@ def save_custom_plate(plate: IndexPlate, custom_dir: Path | None = None) -> Path
                 "i5_name": plate.wells[w].i5_name,
                 "i5_seq": plate.wells[w].i5_seq,
             }
-            for w in ordered
+            for w in sort_wells(plate.wells.keys())
         ],
     }
 
     content = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True)
-    fd, tmp_name = tempfile.mkstemp(dir=target_dir, prefix=f".{safe_id}.", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(content)
-        os.replace(tmp_name, target_path)
-    except Exception:
-        if os.path.exists(tmp_name):
-            os.unlink(tmp_name)
-        raise
-    return target_path
+    return write_text_atomic(target_path, content)
 
 
 def delete_custom_plate(plate_id: str, custom_dir: Path | None = None) -> bool:

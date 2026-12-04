@@ -4,6 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from WorkflowHub.apps.sample_sheet_generator.core.plates import (
+    DEFAULT_ADAPTER_READ1,
+    DEFAULT_ADAPTER_READ2,
+    INDEX_ORIENTATIONS,
+)
+
 _COMPLEMENT_TABLE = str.maketrans("ACGTacgt", "TGCAtgca")
 
 CYCLE_KIT_PRESETS: dict[str, tuple[int, int] | None] = {
@@ -21,9 +27,23 @@ INSTRUMENT_PLATFORMS: tuple[str, ...] = (
     "NovaSeqXSeries",
 )
 
-INDEX_ORIENTATIONS: tuple[str, ...] = ("Forward", "ReverseComplement")
 ANALYSIS_LOCATIONS: tuple[str, ...] = ("Local", "Cloud")
 COMPRESSION_FORMATS: tuple[str, ...] = ("gzip", "dragen")
+
+__all__ = [
+    "ANALYSIS_LOCATIONS",
+    "COMPRESSION_FORMATS",
+    "CYCLE_KIT_PRESETS",
+    "INDEX_ORIENTATIONS",
+    "INSTRUMENT_PLATFORMS",
+    "RunSettings",
+    "SampleRecord",
+    "compute_override_cycles",
+    "detect_cycle_preset",
+    "generate_sample_sheet_csv",
+    "resolve_index2_for_output",
+    "reverse_complement",
+]
 
 
 @dataclass
@@ -43,8 +63,8 @@ class RunSettings:
     index_orientation: str = "Forward"
     analysis_location: str = "Local"
     software_version: str = "4.4.6"
-    adapter_read1: str = "AGATCGGAAGAGCACACGTCTGAACTCCAGTCA"
-    adapter_read2: str = "AGATCGGAAGAGCGTCGTGTAGGGAAAGAGTGT"
+    adapter_read1: str = DEFAULT_ADAPTER_READ1
+    adapter_read2: str = DEFAULT_ADAPTER_READ2
     override_cycles_manual: bool = False
     override_cycles: str = ""
     fastq_compression_format: str = "gzip"
@@ -90,9 +110,7 @@ def resolve_index2_for_output(
     clean = seq.strip().upper()
     if not clean:
         return ""
-    if plate_orientation == target_orientation:
-        return clean
-    return reverse_complement(clean)
+    return clean if plate_orientation == target_orientation else reverse_complement(clean)
 
 
 def compute_override_cycles(
@@ -101,11 +119,7 @@ def compute_override_cycles(
     index1_cycles: int,
     index2_cycles: int,
 ) -> str:
-    """Build an order-independent BCL Convert OverrideCycles string for MiSeq i100 Series.
-
-    Order-independent prefixes (R1:, I1:, I2:, R2:) work seamlessly with both Index-First
-    (MiSeq i100 default) and Read-First sequencing recipes.
-    """
+    """Build an order-independent BCL Convert OverrideCycles string for MiSeq i100 Series."""
     parts: list[str] = []
     if read1_cycles > 0:
         parts.append(f"R1:Y{read1_cycles}")
@@ -178,20 +192,17 @@ def generate_sample_sheet_csv(
     )
 
     use_index2 = settings.index2_cycles > 0 and any(r.index2.strip() for r in records)
-    if use_index2:
-        lines.append("Sample_ID,Index,Index2")
-        for rec in records:
-            i7 = rec.index.strip().upper()
+    lines.append("Sample_ID,Index,Index2" if use_index2 else "Sample_ID,Index")
+    for rec in records:
+        i7 = rec.index.strip().upper()
+        if use_index2:
             i5 = resolve_index2_for_output(
                 rec.index2,
                 plate_orientation=plate_index2_orientation,
                 target_orientation=settings.index_orientation,
             )
             lines.append(f"{rec.sample_id.strip()},{i7},{i5}")
-    else:
-        lines.append("Sample_ID,Index")
-        for rec in records:
-            i7 = rec.index.strip().upper()
+        else:
             lines.append(f"{rec.sample_id.strip()},{i7}")
 
     return "\n".join(lines) + "\n"

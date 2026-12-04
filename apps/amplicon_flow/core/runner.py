@@ -10,7 +10,6 @@ import shutil
 import signal
 import subprocess
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -19,12 +18,16 @@ from WorkflowHub.apps.amplicon_flow.core.paths import (
     display_run_name,
     get_paths,
     make_run_id,
-    write_json_atomic,
 )
 from WorkflowHub.apps.amplicon_flow.run_wrapper import wrap_command_with_conda_env
+from WorkflowHub.common.io import utc_now_iso, write_json_atomic
 
 SNAKEMAKE_PROGRESS_RE = re.compile(r"(\d+)\s+of\s+(\d+)\s+steps\s+\((\d+)%\)\s+done")
 SNAKEMAKE_TOTAL_JOBS_RE = re.compile(r"^\s*total\s+(\d+)\s*$", re.MULTILINE)
+_RULE_ERROR_BLOCK_RE = re.compile(
+    r"Error in rule (?P<rule>[^\s:]+):(?P<body>.*?)(?=\n\[|\nShutting down|\nExiting because|\Z)",
+    re.DOTALL,
+)
 
 
 def find_snakemake_executable() -> str:
@@ -108,32 +111,24 @@ def run_snakemake_sync(
         output = f"Could not invoke Snakemake: {exc}"
         returncode = 1
 
-    total_jobs = None
     m_total = SNAKEMAKE_TOTAL_JOBS_RE.search(output)
-    if m_total:
-        total_jobs = int(m_total.group(1))
-    nothing_to_do = "Nothing to be done" in output
-
     return returncode, output, {
         "command": " ".join(cmd),
-        "total_jobs": total_jobs,
-        "nothing_to_do": nothing_to_do,
+        "total_jobs": int(m_total.group(1)) if m_total else None,
+        "nothing_to_do": "Nothing to be done" in output,
     }
 
 
 def _pid_is_alive(pid: int | None) -> bool:
     if not pid or pid <= 0:
         return False
-    # Treat Linux zombie processes ('Z' state) as exited.
     stat_path = Path(f"/proc/{pid}/stat")
     if stat_path.is_file():
         try:
             content = stat_path.read_text(encoding="utf-8", errors="replace")
             rparen = content.rfind(")")
-            if rparen != -1:
-                state = content[rparen + 2 : rparen + 3]
-                if state in {"Z", "X"}:
-                    return False
+            if rparen != -1 and content[rparen + 2 : rparen + 3] in {"Z", "X"}:
+                return False
         except OSError:
             pass
     try:
@@ -143,6 +138,15 @@ def _pid_is_alive(pid: int | None) -> bool:
         return False
     except PermissionError:
         return True
+
+
+def _read_tail_bytes(path: Path, max_bytes: int) -> str:
+    """Read at most the trailing ``max_bytes`` from a UTF-8 log file."""
+    size = path.stat().st_size
+    with path.open("rb") as fh:
+        if size > max_bytes:
+            fh.seek(size - max_bytes)
+        return fh.read().decode("utf-8", errors="replace")
 
 
 def parse_snakemake_progress(
@@ -167,9 +171,7 @@ def parse_snakemake_progress(
     except OSError:
         return {"completed_steps": 0, "total_steps": 0, "percent": 0, "tail": ""}
 
-    completed = 0
-    total = 0
-    percent = 0
+    completed = total = percent = 0
     for match in SNAKEMAKE_PROGRESS_RE.finditer(tail_text):
         completed = int(match.group(1))
         total = int(match.group(2))
@@ -181,12 +183,11 @@ def parse_snakemake_progress(
             total = int(m_total.group(1))
 
     lines = tail_text.splitlines()
-    tail = "\n".join(lines[-100:])
     return {
         "completed_steps": completed,
         "total_steps": total,
         "percent": percent,
-        "tail": tail,
+        "tail": "\n".join(lines[-100:]),
         "total_lines": len(lines),
     }
 
@@ -229,10 +230,10 @@ def list_ui_runs(ui_runs_dir: Path | None = None) -> list[dict[str, Any]]:
 
 
 def get_active_run(ui_runs_dir: Path | None = None) -> dict[str, Any] | None:
-    for run in list_ui_runs(ui_runs_dir):
-        if run.get("status") in {"running", "cancelling"}:
-            return run
-    return None
+    return next(
+        (run for run in list_ui_runs(ui_runs_dir) if run.get("status") in {"running", "cancelling"}),
+        None,
+    )
 
 
 def start_full_run(
@@ -243,11 +244,7 @@ def start_full_run(
     notemp: bool = False,
     run_id: str | None = None,
 ) -> dict[str, Any]:
-    """Launch Snakemake as a detached background process via run_wrapper.py.
-
-    Uses an exclusive file lock around active-run verification + spawn and
-    atomically records wrapper_pid before returning to avoid startup races.
-    """
+    """Launch Snakemake as a detached background process via run_wrapper.py."""
     paths = get_paths()
     runs_dir = paths.ui_runs_dir
     runs_dir.mkdir(parents=True, exist_ok=True)
@@ -268,6 +265,12 @@ def start_full_run(
             run_meta_dir = runs_dir / resolved_run_id
             run_meta_dir.mkdir(parents=True, exist_ok=True)
 
+            # Save provenance snapshots alongside status.json and snakemake.log.
+            if sample_sheet_path.is_file():
+                shutil.copy2(sample_sheet_path, run_meta_dir / "sample_sheet.csv")
+            if paths.config_file.is_file():
+                shutil.copy2(paths.config_file, run_meta_dir / "config.yaml")
+
             status_file = run_meta_dir / "status.json"
             log_file = run_meta_dir / "snakemake.log"
 
@@ -281,16 +284,15 @@ def start_full_run(
                 "notemp": bool(notemp),
                 "conda_env": paths.snakemake_conda_env,
                 "status": "running",
-                "started_at": datetime.now(timezone.utc).isoformat(),
+                "started_at": utc_now_iso(),
                 "command": snakemake_cmd,
                 "log_file": str(log_file),
             }
             write_json_atomic(status_file, initial_status)
 
-            wrapper_script = AMPLICON_FLOW_DIR / "run_wrapper.py"
             wrapper_cmd = [
                 sys.executable,
-                str(wrapper_script),
+                str(AMPLICON_FLOW_DIR / "run_wrapper.py"),
                 "--status-file",
                 str(status_file),
                 "--log-file",
@@ -319,6 +321,21 @@ def start_full_run(
             fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
+def _update_status_file(status_file_str: str | None, updates: dict[str, Any]) -> None:
+    if not status_file_str:
+        return
+    status_path = Path(status_file_str)
+    if not status_path.is_file():
+        return
+    try:
+        cur = json.loads(status_path.read_text(encoding="utf-8"))
+        for k, v in updates.items():
+            cur[k] = v(cur) if callable(v) else v
+        write_json_atomic(status_path, cur)
+    except Exception:
+        pass
+
+
 def cancel_run(run_record: dict[str, Any], force: bool = False) -> bool:
     """Cancel an active run gracefully (SIGTERM) or immediately (force=True -> SIGUSR1 / SIGKILL)."""
     wrapper_pid = run_record.get("wrapper_pid")
@@ -343,30 +360,17 @@ def cancel_run(run_record: dict[str, Any], force: bool = False) -> bool:
                     signalled = True
                 except ProcessLookupError:
                     pass
-        if status_file_str and not signalled:
-            status_path = Path(status_file_str)
-            if status_path.is_file():
-                try:
-                    cur = json.loads(status_path.read_text(encoding="utf-8"))
-                    cur["status"] = "cancelled"
-                    cur["finished_at"] = cur.get("finished_at") or datetime.now(timezone.utc).isoformat()
-                    write_json_atomic(status_path, cur)
-                except Exception:
-                    pass
+        if not signalled:
+            _update_status_file(
+                status_file_str,
+                {"status": "cancelled", "finished_at": lambda cur: cur.get("finished_at") or utc_now_iso()},
+            )
         return signalled
 
     pid = wrapper_pid or child_pid
     if not pid or not _pid_is_alive(pid):
         return False
-    if status_file_str:
-        status_path = Path(status_file_str)
-        if status_path.is_file():
-            try:
-                cur = json.loads(status_path.read_text(encoding="utf-8"))
-                cur["status"] = "cancelling"
-                write_json_atomic(status_path, cur)
-            except Exception:
-                pass
+    _update_status_file(status_file_str, {"status": "cancelling"})
     try:
         os.kill(int(pid), signal.SIGTERM)
         return True
@@ -374,23 +378,23 @@ def cancel_run(run_record: dict[str, Any], force: bool = False) -> bool:
         return False
 
 
-def extract_snakemake_rule_errors(log_path: Path, max_errors: int = 5) -> list[dict[str, str]]:
-    """Parse failing Snakemake rule blocks and read their rule-level stderr logs."""
+def extract_snakemake_rule_errors(
+    log_path: Path,
+    max_errors: int = 5,
+    max_read_bytes: int = 1_048_576,
+) -> list[dict[str, str]]:
+    """Parse failing Snakemake rule blocks from the trailing log chunk and read rule stderr logs."""
     if not log_path.is_file():
         return []
     try:
-        text = log_path.read_text(encoding="utf-8", errors="replace")
+        text = _read_tail_bytes(log_path, max_read_bytes)
     except OSError:
         return []
 
     errors: list[dict[str, str]] = []
     seen_keys: set[tuple[str, str]] = set()
-    block_re = re.compile(
-        r"Error in rule (?P<rule>[^\s:]+):(?P<body>.*?)(?=\n\[|\nShutting down|\nExiting because|\Z)",
-        re.DOTALL,
-    )
 
-    for match in block_re.finditer(text):
+    for match in _RULE_ERROR_BLOCK_RE.finditer(text):
         rule = match.group("rule").strip()
         body = match.group("body")
 
@@ -415,23 +419,19 @@ def extract_snakemake_rule_errors(log_path: Path, max_errors: int = 5) -> list[d
                     except OSError:
                         stderr_text = ""
 
-        sample = ""
-        if out_match:
-            first_out = out_match.group(1).split(",")[0].strip()
-            sample = Path(first_out).parent.name
-
+        sample = Path(out_match.group(1).split(",")[0].strip()).parent.name if out_match else ""
         dedup_key = (rule, stderr_path or sample)
         if dedup_key in seen_keys:
             continue
         seen_keys.add(dedup_key)
 
-        hint = ""
-        if rule == "profile_with_respro" and "Selected=[]" in stderr_text:
-            hint = (
-                "No variants or aligned reference contigs were matched for this sample. "
-                "This typically means 0 reads mapped to the assigned reference FASTA "
-                "(for example, an HSV sample assigned to a CMV reference/DB)."
-            )
+        hint = (
+            "No variants or aligned reference contigs were matched for this sample. "
+            "This typically means 0 reads mapped to the assigned reference FASTA "
+            "(for example, an HSV sample assigned to a CMV reference/DB)."
+            if rule == "profile_with_respro" and "Selected=[]" in stderr_text
+            else ""
+        )
 
         errors.append(
             {

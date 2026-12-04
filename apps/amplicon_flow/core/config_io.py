@@ -8,7 +8,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from WorkflowHub.apps.amplicon_flow.core.paths import get_paths
+from WorkflowHub.common.io import write_text_atomic
 
 PATH_KEYS = {"sample_sheet", "res_dir"}
 _KEY_LINE_RE = re.compile(r"^([A-Za-z0-9_.-]+)\s*:\s*(.*)$")
@@ -33,8 +36,6 @@ class ConfigSectionSpec:
 
 def read_config_yaml(config_path: Path | None = None) -> dict[str, Any]:
     """Read top-level key-value pairs from a YAML file."""
-    import yaml
-
     path = config_path or get_paths().config_file
     if not path.is_file():
         return {}
@@ -65,11 +66,7 @@ def _extract_inline_comment(value_and_comment: str) -> str:
 def parse_workflow_config_schema(
     workflow_config_path: Path | None = None,
 ) -> tuple[list[ConfigSectionSpec], dict[str, Any]]:
-    """Dynamically parse sections, defaults, and inline help from the workflow's config.yaml.
-
-    Falls back to the active config file if the workflow's base config.yaml does not exist.
-    Returns (sections, defaults_dict).
-    """
+    """Dynamically parse sections, defaults, and inline help from the workflow's config.yaml."""
     paths = get_paths()
     template_path = workflow_config_path or paths.workflow_config
     if not template_path.is_file():
@@ -89,8 +86,7 @@ def parse_workflow_config_schema(
     def _flush_section() -> None:
         nonlocal current_fields
         if current_fields:
-            title = current_title or "General parameters"
-            sections.append(ConfigSectionSpec(title=title, fields=current_fields))
+            sections.append(ConfigSectionSpec(title=current_title or "General parameters", fields=current_fields))
             current_fields = []
 
     for line in raw_lines:
@@ -109,8 +105,7 @@ def parse_workflow_config_schema(
             pending_comments = []
             continue
 
-        key = match.group(1)
-        rest = match.group(2)
+        key, rest = match.group(1), match.group(2)
         if key in PATH_KEYS:
             pending_comments = []
             continue
@@ -126,12 +121,11 @@ def parse_workflow_config_schema(
             continue
         seen_keys.add(key)
 
-        inline_help = _extract_inline_comment(rest)
         current_fields.append(
             ConfigFieldSpec(
                 key=key,
                 default=defaults.get(key),
-                help_text=inline_help,
+                help_text=_extract_inline_comment(rest),
             )
         )
 
@@ -143,14 +137,9 @@ def diff_configs(
     workflow_defaults: dict[str, Any],
     active_config: dict[str, Any],
 ) -> dict[str, Any]:
-    """Compare active config.yaml against the workflow's base config.yaml.
-
-    Ignores runtime path keys (`sample_sheet`, `res_dir`).
-    Returns dict with keys: `modified`, `missing_in_active`, `only_in_active`.
-    """
+    """Compare active config.yaml against the workflow's base config.yaml (ignoring PATH_KEYS)."""
     modified: dict[str, dict[str, Any]] = {}
     missing_in_active: dict[str, Any] = {}
-    only_in_active: dict[str, Any] = {}
 
     for key, default_val in workflow_defaults.items():
         if key in PATH_KEYS:
@@ -160,11 +149,11 @@ def diff_configs(
         elif active_config[key] != default_val:
             modified[key] = {"default": default_val, "active": active_config[key]}
 
-    for key, active_val in active_config.items():
-        if key in PATH_KEYS:
-            continue
-        if key not in workflow_defaults:
-            only_in_active[key] = active_val
+    only_in_active = {
+        key: active_val
+        for key, active_val in active_config.items()
+        if key not in PATH_KEYS and key not in workflow_defaults
+    }
 
     return {
         "modified": modified,
@@ -174,23 +163,21 @@ def diff_configs(
 
 
 def _format_yaml_value(val: Any) -> str:
+    """Format a top-level YAML scalar or list cleanly on a single line."""
     if isinstance(val, bool):
         return "True" if val else "False"
     if isinstance(val, (int, float)):
         return str(val)
     if isinstance(val, list):
         return json.dumps(val)
-    text = str(val)
-    needs_quote = (
-        text == ""
-        or text.lower() in {"true", "false", "null", "none", "yes", "no"}
-        or bool(re.fullmatch(r"[+-]?\d+(?:\.\d+)?", text))
-        or any(ch in text for ch in (":", "#", "{", "}", "[", "]", "\n", " "))
-    )
-    if needs_quote:
-        escaped = text.replace('"', '\\"')
-        return f'"{escaped}"'
-    return text
+    if val is None:
+        return "null"
+    dumped = yaml.safe_dump(str(val), default_flow_style=True, allow_unicode=True, width=4096).strip()
+    if dumped.endswith("\n..."):
+        dumped = dumped[:-4].rstrip()
+    elif dumped.endswith("..."):
+        dumped = dumped[:-3].rstrip()
+    return dumped
 
 
 def update_config_yaml_in_place(
@@ -201,12 +188,9 @@ def update_config_yaml_in_place(
     """Atomically update top-level keys in config.yaml while preserving comments and layout."""
     target = config_path or get_paths().config_file
     if not target.is_file():
-        target.parent.mkdir(parents=True, exist_ok=True)
         wf_cfg = get_paths().workflow_config
-        if wf_cfg.is_file():
-            target.write_text(wf_cfg.read_text(encoding="utf-8"), encoding="utf-8")
-        else:
-            target.write_text("", encoding="utf-8")
+        seed = wf_cfg.read_text(encoding="utf-8") if wf_cfg.is_file() else ""
+        write_text_atomic(target, seed)
 
     lines = target.read_text(encoding="utf-8").splitlines(keepends=True)
     remaining = dict(updates)
@@ -226,10 +210,8 @@ def update_config_yaml_in_place(
             continue
 
         if key_name and key_name in remaining:
-            comment = ""
             inline = _extract_inline_comment(key_match.group(2) if key_match else "")
-            if inline:
-                comment = f" # {inline}"
+            comment = f" # {inline}" if inline else ""
             val_str = _format_yaml_value(remaining.pop(key_name))
             eol = "\n" if line.endswith("\n") else ""
             new_lines.append(f"{key_name}: {val_str}{comment}{eol}")
@@ -241,9 +223,7 @@ def update_config_yaml_in_place(
             new_lines[-1] += "\n"
         new_lines.append(f"{key}: {_format_yaml_value(val)}\n")
 
-    tmp_path = target.with_suffix(".yaml.tmp")
-    tmp_path.write_text("".join(new_lines), encoding="utf-8")
-    tmp_path.replace(target)
+    write_text_atomic(target, "".join(new_lines))
 
 
 def sync_config_with_workflow_defaults(
@@ -263,15 +243,11 @@ def sync_config_with_workflow_defaults(
     wf_defaults = read_config_yaml(wf_path)
     diff = diff_configs(wf_defaults, active)
 
-    updates: dict[str, Any] = {}
-    if reset_all:
-        for k, v in wf_defaults.items():
-            if k not in PATH_KEYS:
-                updates[k] = v
-    else:
-        for k, v in diff["missing_in_active"].items():
-            updates[k] = v
-
+    updates = (
+        {k: v for k, v in wf_defaults.items() if k not in PATH_KEYS}
+        if reset_all
+        else dict(diff["missing_in_active"])
+    )
     remove_keys = set(diff["only_in_active"].keys()) if (prune_removed or reset_all) else set()
     if updates or remove_keys:
         update_config_yaml_in_place(updates, config_path=target, remove_keys=remove_keys)

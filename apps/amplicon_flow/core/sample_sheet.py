@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -19,28 +20,34 @@ GENERIC_FASTQ_RE = re.compile(
     r"^(?P<sample>.+?)[._-]R(?P<read>[12])(?:[._-][^.]*)?\.fastq\.gz$"
 )
 
-def read_fasta_names(fasta_path: str) -> list[str]:
-    """Return unique FASTA record names in order of appearance."""
+
+def _file_stat_key(path: Path) -> tuple[str, int, int]:
+    st = path.stat()
+    return str(path.resolve()), st.st_mtime_ns, st.st_size
+
+
+@lru_cache(maxsize=256)
+def _read_fasta_names_cached(resolved_path: str, _mtime_ns: int, _size: int) -> tuple[str, ...]:
     names: list[str] = []
     seen: set[str] = set()
-    with open(fasta_path, encoding="utf-8") as handle:
+    with open(resolved_path, encoding="utf-8") as handle:
         for line in handle:
             if line.startswith(">"):
                 name = line[1:].strip().split()[0]
                 if name in seen:
-                    raise ValueError(f"Duplicate FASTA record name '{name}' in {fasta_path}")
+                    raise ValueError(f"Duplicate FASTA record name '{name}' in {resolved_path}")
                 seen.add(name)
                 names.append(name)
     if not names:
-        raise ValueError(f"No FASTA records found in {fasta_path}")
-    return names
+        raise ValueError(f"No FASTA records found in {resolved_path}")
+    return tuple(names)
 
 
-def read_bed_names(bed_path: str) -> list[str]:
-    """Return unique chromosome/contig names referenced in a BED file."""
+@lru_cache(maxsize=256)
+def _read_bed_names_cached(resolved_path: str, _mtime_ns: int, _size: int) -> tuple[str, ...]:
     names: list[str] = []
     seen: set[str] = set()
-    with open(bed_path, encoding="utf-8") as handle:
+    with open(resolved_path, encoding="utf-8") as handle:
         for line in handle:
             if not line.strip() or line.startswith(("#", "track", "browser")):
                 continue
@@ -50,7 +57,17 @@ def read_bed_names(bed_path: str) -> list[str]:
                 if name not in seen:
                     seen.add(name)
                     names.append(name)
-    return names
+    return tuple(names)
+
+
+def read_fasta_names(fasta_path: str | Path) -> list[str]:
+    """Return unique FASTA record names in order of appearance (cached by mtime/size)."""
+    return list(_read_fasta_names_cached(*_file_stat_key(Path(fasta_path))))
+
+
+def read_bed_names(bed_path: str | Path) -> list[str]:
+    """Return unique chromosome/contig names referenced in a BED file (cached by mtime/size)."""
+    return list(_read_bed_names_cached(*_file_stat_key(Path(bed_path))))
 
 
 def validate_fasta_bed_pair(
@@ -64,7 +81,7 @@ def validate_fasta_bed_pair(
     if not fasta_path.is_file():
         return False, f"Reference FASTA not found: {fasta_path.name}", [], []
     try:
-        fasta_names = read_fasta_names(str(fasta_path))
+        fasta_names = read_fasta_names(fasta_path)
     except Exception as exc:
         return False, f"Invalid FASTA `{fasta_path.name}`: {exc}", [], []
 
@@ -75,7 +92,7 @@ def validate_fasta_bed_pair(
     if not bed_path.is_file():
         return False, f"BED file not found: {bed_path.name}", fasta_names, []
     try:
-        bed_names = read_bed_names(str(bed_path))
+        bed_names = read_bed_names(bed_path)
     except Exception as exc:
         return False, f"Invalid BED `{bed_path.name}`: {exc}", fasta_names, []
 
@@ -112,8 +129,7 @@ def collect_fastq_pairs(fastq_dir: Path) -> dict[str, dict[str, str]]:
         sample = match["sample"]
         if sample.lower() == "undetermined":
             continue
-        entry = pairs.setdefault(sample, {})
-        entry[f"r{match['read']}"] = str(f.resolve())
+        pairs.setdefault(sample, {})[f"r{match['read']}"] = str(f.resolve())
     return pairs
 
 
@@ -124,17 +140,13 @@ def prefill_sample_rows(
     default_bed_override: Path | None = None,
     use_explicit_bed: bool = False,
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    """Build editable UI rows directly from paired FASTQ filenames in fastq_dir.
-
-    Returns (rows, incomplete_samples) where incomplete_samples are sample names
-    missing either R1 or R2.
-    """
+    """Build editable UI rows directly from paired FASTQ filenames in fastq_dir."""
     pairs = collect_fastq_pairs(fastq_dir)
-
-    if use_explicit_bed:
-        bed_name = default_bed_override.name if default_bed_override else ""
-    else:
-        bed_name = default_panel.bed_path.name if default_panel.bed_path else ""
+    bed_name = (
+        (default_bed_override.name if default_bed_override else "")
+        if use_explicit_bed
+        else (default_panel.bed_path.name if default_panel.bed_path else "")
+    )
 
     rows: list[dict[str, Any]] = []
     incomplete_samples: list[str] = []
@@ -171,8 +183,7 @@ def load_existing_sheet_as_rows(
 
     rows: list[dict[str, Any]] = []
     with sheet_path.open("r", encoding="utf-8-sig", newline="") as handle:
-        reader = csv.DictReader(handle)
-        for raw in reader:
+        for raw in csv.DictReader(handle):
             sample = (raw.get("sample") or "").strip()
             if not sample:
                 continue
@@ -193,15 +204,13 @@ def load_existing_sheet_as_rows(
                 resolved_db = str(db_path.resolve()) if db_path.exists() else db_str
                 db_name = db_by_path.get(resolved_db, db_path.name)
 
-            bed_name = Path(bed_str).name if bed_str else ""
-
             rows.append(
                 {
                     "include": True,
                     "sample": sample,
                     "target": target_name,
                     "respro_db": db_name,
-                    "bed_override": bed_name,
+                    "bed_override": Path(bed_str).name if bed_str else "",
                     "r1": (raw.get("r1") or "").strip(),
                     "r2": (raw.get("r2") or "").strip(),
                 }

@@ -15,7 +15,13 @@ WorkflowHub/
 ├── common/                             # Shared across all apps in CVG Workflow Hub
 │   ├── assets.py                       # CSS stylesheet & SVG icon file loaders
 │   ├── formatters.py                   # Elapsed time, mtime, and file-size formatters
-│   └── home.py                         # CVG Workflow Hub start home page (minimal app tiles)
+│   ├── home.py                         # CVG Workflow Hub start home page (minimal app tiles)
+│   ├── io.py                           # Pure-Python atomic file/JSON writers, slug & UTC helpers
+│   └── ui.py                           # Shared left nav rail, page/step headers, data_editor helpers
+├── tests/                              # Pure-logic unit tests mirroring package structure
+│   ├── common/
+│   ├── amplicon_flow/
+│   └── sample_sheet_generator/
 ├── apps/                               # Self-contained per-app packages
 │   ├── amplicon_flow/                  # AmpliconFlow application
 │   │   ├── __init__.py                 # configure_app() & render_app() entrypoint
@@ -94,8 +100,8 @@ Long-running Snakemake pipelines must not be tied to a Streamlit request thread;
 - **Separated UI & Snakemake Conda environments:** The web app runs in a lightweight `workflow_hub` Conda environment (`environment_ui.yaml`), while Snakemake executes in its own dedicated pipeline environment (`cvg_amp_flow_base`, configurable via `--snakemake-env` / `CVG_SNAKEMAKE_ENV`). Both `run_snakemake_sync()` and `run_wrapper.py` activate the Snakemake env via `source conda.sh && conda activate <env> && exec "$@"`, replacing the shell with Snakemake so PID tracking and signal handling stay direct and unbuffered.
 - **Dry-runs (`snakemake -n`):** Executed synchronously via `subprocess.run()` in `run_snakemake_sync()` inside the Snakemake Conda environment so the user gets immediate pass/fail feedback and planned job counts.
 - **Full runs:** Launched via `subprocess.Popen(..., start_new_session=True)` invoking `run_wrapper.py --conda-env <env>`, serialized by an exclusive `fcntl.flock` lockfile (`.runs/.launch.lock`) with `wrapper_pid` written atomically to `status.json` before returning (eliminating startup and concurrent-launch races). Supports optional `--notemp`.
-- **Lifecycle tracking:** `run_wrapper.py`:
-  1. Writes `WorkflowHub/.runs/<run_id>/status.json` (`wrapper_pid`, `child_pid`, `status`, timestamps, command, paths) and copies the active `config.yaml` and sample sheet for provenance.
+- **Lifecycle tracking:** `start_full_run()` saves provenance snapshots of `config.yaml` and `sample_sheet.csv` into `WorkflowHub/.runs/<run_id>/`, then `run_wrapper.py`:
+  1. Writes `WorkflowHub/.runs/<run_id>/status.json` (`wrapper_pid`, `child_pid`, `status`, timestamps, command, paths) atomically via `common/io.py`.
   2. Streams combined stdout/stderr directly to `snakemake.log`.
   3. Catches `SIGTERM`/`SIGINT`, sets `status: "cancelling"`, and forwards `SIGTERM` to Snakemake so `.snakemake/locks` are released cleanly on cancel.
   4. Persists the final status (`completed`, `failed`, `cancelled`) and `exit_code` when Snakemake exits, even if nobody has the browser open.

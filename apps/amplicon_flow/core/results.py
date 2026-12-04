@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import io
 import json
 import os
 import shutil
@@ -14,10 +13,14 @@ from urllib.parse import quote
 from WorkflowHub.apps.amplicon_flow.core.paths import display_run_name, get_paths, sanitize_run_name
 from WorkflowHub.apps.amplicon_flow.core.runner import get_active_run, list_ui_runs
 
+_RESERVED_DIRS = {"references", ".snakemake", "logs", "_ui_exports"}
+_ZIP_SKIP_DIRS = {"references", "qc", "trimmed", "mapped", "_ui_exports"}
+_CURATED_SUFFIXES = {".html", ".fasta", ".vcf", ".tsv", ".pdf", ".json", ".csv", ".yaml"}
+
 
 def _is_dedicated_run_dir(child: Path) -> bool:
     """Return True if a directory under results_dir represents a dedicated run folder."""
-    if not child.is_dir() or child.name in {"references", ".snakemake", "_ui_exports", "logs"}:
+    if not child.is_dir() or child.name in _RESERVED_DIRS:
         return False
     if (child / f"{child.name}.consensus.fasta").is_file() or (child / f"{child.name}.bam").is_file():
         return False
@@ -33,6 +36,47 @@ def _is_dedicated_run_dir(child: Path) -> bool:
         return False
 
 
+def _run_mtime(path: Path) -> float:
+    report = path / "report_summary.html"
+    try:
+        return report.stat().st_mtime if report.is_file() else path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def _dir_size_bytes(path: Path) -> int:
+    if path.is_file() and not path.is_symlink():
+        try:
+            return path.stat().st_size
+        except OSError:
+            return 0
+    if not path.is_dir():
+        return 0
+    total = 0
+    for p in path.rglob("*"):
+        if p.is_file() and not p.is_symlink():
+            try:
+                total += p.stat().st_size
+            except OSError:
+                pass
+    return total
+
+
+def _safe_remove(target: Path, allowed_root: Path) -> bool:
+    """Remove a file, symlink, or directory only if its resolved path stays inside allowed_root."""
+    if target.is_symlink() or target.is_file():
+        target.unlink()
+        return True
+    if not target.is_dir():
+        return False
+    root_real = str(allowed_root.resolve())
+    target_real = str(target.resolve())
+    if os.path.commonpath([root_real, target_real]) != root_real or target_real == root_real:
+        return False
+    shutil.rmtree(target)
+    return True
+
+
 def discover_result_directories(results_root: Path | None = None) -> list[dict[str, Any]]:
     """Find completed or in-progress run output directories under results_dir."""
     root = results_root or get_paths().results_dir
@@ -46,13 +90,12 @@ def discover_result_directories(results_root: Path | None = None) -> list[dict[s
             d
             for d in path.iterdir()
             if d.is_dir()
-            and d.name not in {"references", ".snakemake", "logs", "_ui_exports"}
+            and d.name not in _RESERVED_DIRS
             and not (is_legacy_root and _is_dedicated_run_dir(d))
             and any(d.glob("*.consensus.fasta"))
         ]
         if not report.is_file() and not sample_dirs:
             return None
-        mtime = report.stat().st_mtime if report.is_file() else path.stat().st_mtime
         return {
             "label": display_label,
             "folder_name": path.name,
@@ -61,12 +104,12 @@ def discover_result_directories(results_root: Path | None = None) -> list[dict[s
             "has_report": report.is_file(),
             "report_path": report if report.is_file() else None,
             "sample_count": len(sample_dirs),
-            "mtime": mtime,
+            "mtime": _run_mtime(path),
         }
 
     for child in root.iterdir():
         if _is_dedicated_run_dir(child):
-            summary = _summarize(child, display_run_name(child.name), is_legacy_root=False)
+            summary = _summarize(child, display_run_name(child.name))
             if summary:
                 found.append(summary)
 
@@ -87,45 +130,36 @@ def list_run_deliverables(res_dir: Path, results_root: Path | None = None) -> li
     root = results_root or get_paths().results_dir
     is_root = res_dir.resolve() == root.resolve()
     for child in sorted(res_dir.iterdir()):
-        if not child.is_dir() or child.name in {"references", ".snakemake", "logs", "_ui_exports"}:
+        if not child.is_dir() or child.name in _RESERVED_DIRS:
             continue
         if is_root and _is_dedicated_run_dir(child):
             continue
         sample = child.name
-        consensus = child / f"{sample}.consensus.fasta"
-        vcf = child / f"{sample}.vcf"
-        variants = child / f"{sample}_variants.tsv"
-        plot = child / f"{sample}_plot.html"
-        respro = child / f"{sample}.respro.html"
-        bam = child / f"{sample}.bam"
-        if not any(p.is_file() for p in (consensus, vcf, plot, respro, bam)):
+        files = {
+            "consensus": child / f"{sample}.consensus.fasta",
+            "vcf": child / f"{sample}.vcf",
+            "variants": child / f"{sample}_variants.tsv",
+            "plot": child / f"{sample}_plot.html",
+            "respro": child / f"{sample}.respro.html",
+            "bam": child / f"{sample}.bam",
+        }
+        if not any(files[k].is_file() for k in ("consensus", "vcf", "plot", "respro", "bam")):
             continue
-        rows.append(
-            {
-                "sample": sample,
-                "consensus": consensus if consensus.is_file() else None,
-                "vcf": vcf if vcf.is_file() else None,
-                "variants": variants if variants.is_file() else None,
-                "plot": plot if plot.is_file() else None,
-                "respro": respro if respro.is_file() else None,
-                "bam": bam if bam.is_file() else None,
-            }
-        )
+        rows.append({"sample": sample, **{k: (p if p.is_file() else None) for k, p in files.items()}})
     return rows
 
 
 def _write_curated_zip(
     res_dir: Path,
-    target: io.BytesIO | Path,
+    target: Path,
     include_bams: bool = False,
     results_root: Path | None = None,
 ) -> None:
-    """Write curated final pipeline deliverables from res_dir into a ZIP file or buffer."""
-    allowed_suffixes = {".html", ".fasta", ".vcf", ".tsv", ".pdf", ".json", ".csv", ".yaml"}
+    """Write curated final pipeline deliverables from res_dir into a ZIP archive."""
+    allowed_suffixes = set(_CURATED_SUFFIXES)
     if include_bams:
         allowed_suffixes.update({".bam", ".bai"})
 
-    skip_dirs = {"references", "qc", "trimmed", "mapped", "_ui_exports"}
     root = results_root or get_paths().results_dir
     is_root = res_dir.resolve() == root.resolve()
     nested_run_dirs = {
@@ -140,22 +174,11 @@ def _write_curated_zip(
             rel = path.relative_to(res_dir)
             if rel.parts and rel.parts[0] in nested_run_dirs:
                 continue
-            if any(part.startswith(".") or part in skip_dirs for part in rel.parts):
+            if any(part.startswith(".") or part in _ZIP_SKIP_DIRS for part in rel.parts):
                 continue
             if path.suffix.lower() not in allowed_suffixes:
                 continue
             zf.write(path, arcname=str(Path(archive_root) / rel))
-
-
-def build_curated_results_zip(
-    res_dir: Path,
-    include_bams: bool = False,
-    results_root: Path | None = None,
-) -> bytes:
-    """Create an in-memory ZIP bundle of curated final pipeline deliverables."""
-    buf = io.BytesIO()
-    _write_curated_zip(res_dir, buf, include_bams=include_bams, results_root=results_root)
-    return buf.getvalue()
 
 
 def ensure_static_results_link() -> bool:
@@ -182,8 +205,7 @@ def get_static_report_url(file_path: Path, results_root: Path | None = None) -> 
         rel = file_path.resolve().relative_to(root.resolve())
     except ValueError:
         return None
-    encoded = "/".join(quote(part) for part in rel.parts)
-    return f"/app/static/{encoded}"
+    return "/app/static/" + "/".join(quote(part) for part in rel.parts)
 
 
 def export_curated_results_zip(
@@ -202,60 +224,31 @@ def export_curated_results_zip(
             pass
 
     clean_name = sanitize_run_name(display_run_name(res_dir.name))
-    file_name = f"{clean_name}_results.zip"
-    zip_path = exports_dir / file_name
+    zip_path = exports_dir / f"{clean_name}_results.zip"
     _write_curated_zip(res_dir, zip_path, include_bams=include_bams, results_root=root)
     static_url = get_static_report_url(zip_path, results_root=root) or ""
     return zip_path, static_url, zip_path.stat().st_size
-
-
-def _dir_size_bytes(path: Path) -> int:
-    if path.is_file() and not path.is_symlink():
-        try:
-            return path.stat().st_size
-        except OSError:
-            return 0
-    if not path.is_dir():
-        return 0
-    total = 0
-    for p in path.rglob("*"):
-        if p.is_file() and not p.is_symlink():
-            try:
-                total += p.stat().st_size
-            except OSError:
-                pass
-    return total
-
-
-def get_results_storage_summary(results_root: Path | None = None) -> dict[str, Any]:
-    """Return top-level entry count and total disk size (bytes) under results_dir."""
-    root = results_root or get_paths().results_dir
-    if not root.is_dir():
-        return {"entry_count": 0, "total_bytes": 0}
-    entries = list(root.iterdir())
-    return {"entry_count": len(entries), "total_bytes": _dir_size_bytes(root)}
 
 
 def list_cleanable_runs(
     results_root: Path | None = None,
     ui_runs_dir: Path | None = None,
 ) -> list[dict[str, Any]]:
-    """List every cleanable run under results_dir."""
+    """List every cleanable run under results_dir (single filesystem walk)."""
     paths = get_paths()
     root = results_root or paths.results_dir
     runs_dir = ui_runs_dir or paths.ui_runs_dir
-
-    items: list[dict[str, Any]] = []
     if not root.is_dir():
-        return items
+        return []
 
     active = get_active_run(runs_dir)
     active_run_id = active.get("run_id") if active else None
     active_res_real = str(Path(active["res_dir"]).resolve()) if active and active.get("res_dir") else None
+    ui_run_ids = {r["run_id"] for r in list_ui_runs(runs_dir)}
 
-    ui_runs_by_id = {r["run_id"]: r for r in list_ui_runs(runs_dir)}
-    legacy_root_bytes = 0
-    legacy_root_entries = 0
+    items: list[dict[str, Any]] = []
+    legacy_bytes = 0
+    legacy_entries = 0
     legacy_mtime = 0.0
 
     for child in root.iterdir():
@@ -263,16 +256,6 @@ def list_cleanable_runs(
             continue
         if _is_dedicated_run_dir(child):
             child_real = str(child.resolve())
-            is_active = (child.name == active_run_id) or (child_real == active_res_real)
-            meta = ui_runs_by_id.get(child.name)
-            try:
-                mtime = (
-                    (child / "report_summary.html").stat().st_mtime
-                    if (child / "report_summary.html").is_file()
-                    else child.stat().st_mtime
-                )
-            except OSError:
-                mtime = 0.0
             items.append(
                 {
                     "key": child.name,
@@ -280,28 +263,28 @@ def list_cleanable_runs(
                     "is_legacy_root": False,
                     "path": child,
                     "size_bytes": _dir_size_bytes(child),
-                    "mtime": mtime,
+                    "mtime": _run_mtime(child),
                     "has_report": (child / "report_summary.html").is_file(),
-                    "has_ui_run": meta is not None,
-                    "is_active": is_active,
+                    "has_ui_run": child.name in ui_run_ids,
+                    "is_active": (child.name == active_run_id) or (child_real == active_res_real),
                 }
             )
         else:
-            legacy_root_entries += 1
-            legacy_root_bytes += _dir_size_bytes(child)
+            legacy_entries += 1
+            legacy_bytes += _dir_size_bytes(child)
             try:
                 legacy_mtime = max(legacy_mtime, child.stat().st_mtime)
             except OSError:
                 pass
 
-    if legacy_root_entries > 0:
+    if legacy_entries > 0:
         items.append(
             {
                 "key": "__LEGACY_ROOT__",
                 "display_name": f"{root.name} (default root)",
                 "is_legacy_root": True,
                 "path": root,
-                "size_bytes": legacy_root_bytes,
+                "size_bytes": legacy_bytes,
                 "mtime": legacy_mtime,
                 "has_report": (root / "report_summary.html").is_file(),
                 "has_ui_run": False,
@@ -322,7 +305,6 @@ def _remove_matching_app_logs(
     runs_dir = ui_runs_dir or get_paths().ui_runs_dir
     if not runs_dir.is_dir():
         return 0
-    ui_real = runs_dir.resolve()
     removed = 0
     for run_dir in list(runs_dir.iterdir()):
         if not run_dir.is_dir():
@@ -332,17 +314,12 @@ def _remove_matching_app_logs(
             status_file = run_dir / "status.json"
             if status_file.is_file():
                 try:
-                    data = json.loads(status_file.read_text(encoding="utf-8"))
-                    res_str = data.get("res_dir")
-                    if res_str and str(Path(res_str).resolve()) == target_res_real:
-                        matched = True
+                    res_str = json.loads(status_file.read_text(encoding="utf-8")).get("res_dir")
+                    matched = bool(res_str and str(Path(res_str).resolve()) == target_res_real)
                 except Exception:
                     pass
-        if matched:
-            run_real = run_dir.resolve()
-            if os.path.commonpath([str(ui_real), str(run_real)]) == str(ui_real):
-                shutil.rmtree(run_dir)
-                removed += 1
+        if matched and _safe_remove(run_dir, runs_dir):
+            removed += 1
     return removed
 
 
@@ -361,7 +338,6 @@ def delete_cleanable_runs(
     if not root.is_dir():
         return {"results_removed": 0, "app_logs_removed": 0}
 
-    root_real = root.resolve()
     results_removed = 0
     app_logs_removed = 0
 
@@ -370,28 +346,17 @@ def delete_cleanable_runs(
             for child in list(root.iterdir()):
                 if child.name == "_ui_exports" or _is_dedicated_run_dir(child):
                     continue
-                if child.is_symlink() or child.is_file():
-                    child.unlink()
+                if _safe_remove(child, root):
                     results_removed += 1
-                elif child.is_dir():
-                    child_real = child.resolve()
-                    if os.path.commonpath([str(root_real), str(child_real)]) == str(root_real):
-                        shutil.rmtree(child)
-                        results_removed += 1
-            app_logs_removed += _remove_matching_app_logs("__LEGACY_ROOT__", str(root_real), runs_dir)
+            app_logs_removed += _remove_matching_app_logs("__LEGACY_ROOT__", str(root.resolve()), runs_dir)
         else:
             child = root / key
-            if not child.exists():
+            if not child.exists() and not child.is_symlink():
                 continue
-            child_real = child.resolve()
-            if os.path.commonpath([str(root_real), str(child_real)]) != str(root_real):
-                continue
-            if child.is_symlink() or child.is_file():
-                child.unlink()
-            elif child.is_dir():
-                shutil.rmtree(child)
-            results_removed += 1
-            app_logs_removed += _remove_matching_app_logs(key, str(child_real), runs_dir)
+            child_real = str(child.resolve())
+            if _safe_remove(child, root):
+                results_removed += 1
+                app_logs_removed += _remove_matching_app_logs(key, child_real, runs_dir)
 
     return {"results_removed": results_removed, "app_logs_removed": app_logs_removed}
 
@@ -408,29 +373,14 @@ def clear_all_results(
     if get_active_run(runs_dir) is not None:
         raise RuntimeError("Cannot clear results while a pipeline run is active.")
 
-    results_removed = 0
-    if root.is_dir():
-        root_real = root.resolve()
-        for child in list(root.iterdir()):
-            if child.is_symlink() or child.is_file():
-                child.unlink()
-                results_removed += 1
-            elif child.is_dir():
-                child_real = child.resolve()
-                if os.path.commonpath([str(root_real), str(child_real)]) != str(root_real):
-                    continue
-                shutil.rmtree(child)
-                results_removed += 1
-
-    app_logs_removed = 0
-    if runs_dir.is_dir():
-        ui_real = runs_dir.resolve()
-        for run_dir in list(runs_dir.iterdir()):
-            if not run_dir.is_dir():
-                continue
-            run_real = run_dir.resolve()
-            if os.path.commonpath([str(ui_real), str(run_real)]) == str(ui_real):
-                shutil.rmtree(run_dir)
-                app_logs_removed += 1
-
+    results_removed = (
+        sum(1 for child in list(root.iterdir()) if _safe_remove(child, root))
+        if root.is_dir()
+        else 0
+    )
+    app_logs_removed = (
+        sum(1 for run_dir in list(runs_dir.iterdir()) if run_dir.is_dir() and _safe_remove(run_dir, runs_dir))
+        if runs_dir.is_dir()
+        else 0
+    )
     return {"results_removed": results_removed, "app_logs_removed": app_logs_removed}

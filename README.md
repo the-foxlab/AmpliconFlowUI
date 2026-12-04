@@ -1,6 +1,6 @@
 # CVG Workflow Hub — Streamlit Web UI
 
-Lightweight internal web hub hosting modular bioinformatics applications — currently **AmpliconFlow** (FASTQ-based sample sheet preparation, Snakemake dry-runs and full runs, live monitoring, and interactive report viewing) with a placeholder for **Illumina Sample Sheet Generator**.
+Lightweight internal web hub hosting modular bioinformatics applications — **AmpliconFlow** (FASTQ-based sample sheet preparation, Snakemake dry-runs and full runs, live monitoring, and interactive report viewing) and **Illumina Sample Sheet Generator** (MiSeq i100 Series v2 sample sheet builder with interactive 96-well plate selector, 2-channel color-balance guidance, and BCL Convert validation).
 
 ## 1. One-Time Setup
 

@@ -14,7 +14,7 @@ from WorkflowHub.apps.sample_sheet_generator.views.state import (
     persist_pending_sample_edits,
     reset_workflow,
 )
-from WorkflowHub.common.assets import load_svg_icon
+from WorkflowHub.common.ui import render_app_sidebar
 
 
 def _go_home() -> None:
@@ -29,45 +29,9 @@ def render_sidebar(active_plate: IndexPlate) -> str:
     names: dict[str, str] = st.session_state.get("ssg_sample_names", {})
     named_count = sum(1 for w in selected_wells if str(names.get(w, "")).strip())
     total_wells = len(active_plate.wells)
+    plate_short = html.escape(active_plate.catalog_number or active_plate.name)
 
-    with st.sidebar:
-        st.button(
-            "All Apps",
-            key="nav_back_home",
-            icon=":material/arrow_back:",
-            width="stretch",
-            on_click=_go_home,
-        )
-
-        st.markdown(
-            f"""
-            <div class="rail-brand">
-              <div class="rail-brand-icon">{load_svg_icon("sample_sheet")}</div>
-              <div class="rail-brand-text">
-                <div class="rail-brand-title">Sample Sheet</div>
-                <div class="rail-brand-sub">MiSeq i100 Series</div>
-              </div>
-            </div>
-            <div class="rail-divider"></div>
-            <div class="rail-section-label">Steps</div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-        for step_id, label, icon in STEPS:
-            is_active = current_step == step_id
-            st.button(
-                label,
-                key=f"nav_tile_ssg_{step_id}",
-                icon=icon,
-                type="primary" if is_active else "secondary",
-                width="stretch",
-                on_click=navigate_to,
-                args=(step_id,),
-            )
-
-        plate_short = html.escape(active_plate.catalog_number or active_plate.name)
-
+    def _render_footer() -> None:
         st.markdown(
             f"""
             <div class="rail-divider"></div>
@@ -89,7 +53,6 @@ def render_sidebar(active_plate: IndexPlate) -> str:
             """,
             unsafe_allow_html=True,
         )
-
         with st.popover("Reset Draft", icon=":material/restart_alt:", width="stretch"):
             st.caption("Clear selected wells, sample names, and reset run options to defaults?")
             st.button(
@@ -100,4 +63,15 @@ def render_sidebar(active_plate: IndexPlate) -> str:
                 on_click=reset_workflow,
             )
 
+    render_app_sidebar(
+        title="Sample Sheet",
+        subtitle="MiSeq i100 Series",
+        icon_name="sample_sheet",
+        section_label="Steps",
+        items=STEPS,
+        active_id=current_step,
+        on_select=navigate_to,
+        on_home=_go_home,
+        footer=_render_footer,
+    )
     return st.session_state.get("ssg_step", "plate")

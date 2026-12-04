@@ -70,19 +70,19 @@ def _render_monitor_body() -> None:
             )
         with top_r:
             if status == "RUNNING":
-                if st.button("Cancel Run", use_container_width=True):
+                if st.button("Cancel Run", width="stretch"):
                     if cancel_run(focus_run, force=False):
                         st.toast("Cancel signal sent — stopping gracefully (auto-escalates after 20s)")
                         st.rerun()
             elif status == "CANCELLING":
-                if st.button("Force Stop Now", type="primary", use_container_width=True):
+                if st.button("Force Stop Now", type="primary", width="stretch"):
                     cancel_run(focus_run, force=True)
                     st.toast("Force-stopped run and unlocking working directory…")
                     st.rerun()
             elif status == "COMPLETED" and report_path.is_file():
                 report_url = get_static_report_url(report_path)
                 if report_url:
-                    st.link_button("Open Run Report ↗", report_url, type="primary", use_container_width=True)
+                    st.link_button("Open Run Report ↗", report_url, type="primary", width="stretch")
 
         if prog["total_steps"] > 0:
             st.progress(min(100, prog["percent"]) / 100.0)
@@ -122,14 +122,14 @@ def _render_monitor_body() -> None:
                 with rh1:
                     st.markdown("#### Run Summary Report")
                 with rh2:
-                    st.link_button("Open Fullscreen ↗", report_url, use_container_width=True)
+                    st.link_button("Open Fullscreen ↗", report_url, width="stretch")
                 with rh3:
                     st.download_button(
                         "Download HTML",
-                        data=report_path.read_bytes(),
+                        data=report_path.read_bytes,
                         file_name=f"{sanitize_run_name(display_name)}_report_summary.html",
                         mime="text/html",
-                        use_container_width=True,
+                        width="stretch",
                     )
                 components.iframe(report_url, height=760, scrolling=True)
 
@@ -138,7 +138,7 @@ def _render_monitor_body() -> None:
         if log_path.is_file():
             st.download_button(
                 "Download Full Log",
-                data=log_path.read_bytes(),
+                data=log_path.read_bytes,
                 file_name=f"{sanitize_run_name(display_name)}_app.log",
                 mime="text/plain",
             )
@@ -165,11 +165,14 @@ def _render_monitor_body_live() -> None:
 
 
 def render_monitor_page() -> None:
+    is_active = get_active_run() is not None
+    # Skip the redundant 2s header polling fragment while Monitor's 1s live fragment is active.
     render_page_header(
         "Monitor",
         "Live progress, rule-level error diagnostics, and run history (auto-updates every second while a run is active).",
+        show_status_bar=not is_active,
     )
-    if get_active_run():
+    if is_active:
         _render_monitor_body_live()
     else:
         _render_monitor_body()
