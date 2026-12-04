@@ -1,0 +1,108 @@
+id: neb_e6440_set1
+name: NEBNext Multiplex Oligos — 96 Unique Dual Index Primer Pairs (E6440, Set 1)
+vendor: New England Biolabs
+catalog_number: E6440
+url: https://www.neb.com/de-de/products/e6440-nebnext-multiplex-oligos-for-illumina-96-unique-dual-index-primer-pairs
+description: 8 bp Unique Dual Index (UDI) primer pairs in 96-well plate format (Forward i5 strand orientation).
+index1_cycles: 8
+index2_cycles: 8
+adapter_read1: AGATCGGAAGAGCACACGTCTGAACTCCAGTCA
+adapter_read2: AGATCGGAAGAGCGTCGTGTAGGGAAAGAGTGT
+index2_orientation: Forward
+wells:
+  - {well: A1, i7_name: S762, i7_seq: TTACCGAC, i5_name: S512, i5_seq: CGAATACG}
+  - {well: B1, i7_name: S713, i7_seq: TCGTCTGA, i5_name: S586, i5_seq: GTCCTTGA}
+  - {well: C1, i7_name: S736, i7_seq: TTCCAGGT, i5_name: S543, i5_seq: CAGTGCTT}
+  - {well: D1, i7_name: S709, i7_seq: TACGGTCT, i5_name: S575, i5_seq: TCCATTGC}
+  - {well: E1, i7_name: S732, i7_seq: AAGACCGT, i5_name: S550, i5_seq: GTCGATTG}
+  - {well: F1, i7_name: S774, i7_seq: CAGGTTCA, i5_name: S506, i5_seq: ATAACGCC}
+  - {well: G1, i7_name: S747, i7_seq: TAGGAGCT, i5_name: S524, i5_seq: GCCTTAAC}
+  - {well: H1, i7_name: S794, i7_seq: TACTCCAG, i5_name: S590, i5_seq: GGTATAGG}
+  - {well: A2, i7_name: S729, i7_seq: AGTGACCT, i5_name: S591, i5_seq: TCTAGGAG}
+  - {well: B2, i7_name: S777, i7_seq: AGCCTATC, i5_name: S526, i5_seq: TGCGTAAC}
+  - {well: C2, i7_name: S772, i7_seq: TCATCTCC, i5_name: S567, i5_seq: CTTGCTAG}
+  - {well: D2, i7_name: S725, i7_seq: CCAGTATC, i5_name: S538, i5_seq: AGCGAGAT}
+  - {well: E2, i7_name: S755, i7_seq: TTGCGAGA, i5_name: S566, i5_seq: TATGGCAC}
+  - {well: F2, i7_name: S760, i7_seq: GAACGAAG, i5_name: S511, i5_seq: GAATCACC}
+  - {well: G2, i7_name: S716, i7_seq: CGAATTGC, i5_name: S559, i5_seq: GTAAGGTG}
+  - {well: H2, i7_name: S708, i7_seq: GGAAGAGA, i5_name: S521, i5_seq: CGAGAGAA}
+  - {well: A3, i7_name: S702, i7_seq: TCGGATTC, i5_name: S523, i5_seq: CGCAACTA}
+  - {well: B3, i7_name: S796, i7_seq: CTGTACCA, i5_name: S507, i5_seq: CACAGACT}
+  - {well: C3, i7_name: S757, i7_seq: GAGAGTAC, i5_name: S545, i5_seq: TGGAAGCA}
+  - {well: D3, i7_name: S783, i7_seq: TCTACGCA, i5_name: S546, i5_seq: CAATAGCC}
+  - {well: E3, i7_name: S722, i7_seq: GCAATTCC, i5_name: S578, i5_seq: CTCGAACA}
+  - {well: F3, i7_name: S710, i7_seq: CTCAGAAG, i5_name: S581, i5_seq: GGCAAGTT}
+  - {well: G3, i7_name: S770, i7_seq: GTCCTAAG, i5_name: S540, i5_seq: AGCTACCA}
+  - {well: H3, i7_name: S734, i7_seq: GCGTTAGA, i5_name: S592, i5_seq: CAGCATAC}
+  - {well: A4, i7_name: S763, i7_seq: CAAGGTAC, i5_name: S505, i5_seq: CGTATCTC}
+  - {well: B4, i7_name: S797, i7_seq: AGACCTTG, i5_name: S501, i5_seq: TTACGTGC}
+  - {well: C4, i7_name: S735, i7_seq: GTCGTTAC, i5_name: S554, i5_seq: AGCTAAGC}
+  - {well: D4, i7_name: S727, i7_seq: GTAACCGA, i5_name: S598, i5_seq: AAGACACC}
+  - {well: E4, i7_name: S742, i7_seq: GAATCCGT, i5_name: S551, i5_seq: CAACTCCA}
+  - {well: F4, i7_name: S795, i7_seq: CATGAGCA, i5_name: S517, i5_seq: GATCTTGC}
+  - {well: G4, i7_name: S749, i7_seq: CTTAGGAC, i5_name: S565, i5_seq: CTTCACTG}
+  - {well: H4, i7_name: S773, i7_seq: ATCTGACC, i5_name: S593, i5_seq: CTCGACTT}
+  - {well: A5, i7_name: S769, i7_seq: TCCTCATG, i5_name: S519, i5_seq: GTACACCT}
+  - {well: B5, i7_name: S752, i7_seq: AGGATAGC, i5_name: S544, i5_seq: CCAAGGTT}
+  - {well: C5, i7_name: S704, i7_seq: GGAGGAAT, i5_name: S585, i5_seq: GAACGGTT}
+  - {well: D5, i7_name: S715, i7_seq: GACGTCAT, i5_name: S518, i5_seq: CCAGTTGA}
+  - {well: E5, i7_name: S753, i7_seq: CCGCTTAA, i5_name: S548, i5_seq: GTCATCGT}
+  - {well: F5, i7_name: S758, i7_seq: GACGAACT, i5_name: S568, i5_seq: CAATGCGA}
+  - {well: G5, i7_name: S784, i7_seq: TCCACGTT, i5_name: S541, i5_seq: GGTTGAAC}
+  - {well: H5, i7_name: S714, i7_seq: AACCAGAG, i5_name: S520, i5_seq: CTTCGGTT}
+  - {well: A6, i7_name: S771, i7_seq: GTCAGTCA, i5_name: S531, i5_seq: CGGCATTA}
+  - {well: B6, i7_name: S779, i7_seq: CCTTCCAT, i5_name: S589, i5_seq: CACGCAAT}
+  - {well: C6, i7_name: S788, i7_seq: AGGAACAC, i5_name: S587, i5_seq: GGAATGTC}
+  - {well: D6, i7_name: S739, i7_seq: CTTACAGC, i5_name: S503, i5_seq: TGGTGAAG}
+  - {well: E6, i7_name: S737, i7_seq: TACCTGCA, i5_name: S576, i5_seq: GGACATCA}
+  - {well: F6, i7_name: S728, i7_seq: AGACGCTA, i5_name: S582, i5_seq: GGTGTACA}
+  - {well: G6, i7_name: S780, i7_seq: CAACACAG, i5_name: S530, i5_seq: GATAGCCA}
+  - {well: H6, i7_name: S761, i7_seq: GTACCACA, i5_name: S533, i5_seq: CCACAACA}
+  - {well: A7, i7_name: S712, i7_seq: CGAATACG, i5_name: S562, i5_seq: TTACCGAC}
+  - {well: B7, i7_name: S786, i7_seq: GTCCTTGA, i5_name: S513, i5_seq: TCGTCTGA}
+  - {well: C7, i7_name: S743, i7_seq: CAGTGCTT, i5_name: S536, i5_seq: TTCCAGGT}
+  - {well: D7, i7_name: S775, i7_seq: TCCATTGC, i5_name: S509, i5_seq: TACGGTCT}
+  - {well: E7, i7_name: S750, i7_seq: GTCGATTG, i5_name: S532, i5_seq: AAGACCGT}
+  - {well: F7, i7_name: S706, i7_seq: ATAACGCC, i5_name: S574, i5_seq: CAGGTTCA}
+  - {well: G7, i7_name: S724, i7_seq: GCCTTAAC, i5_name: S547, i5_seq: TAGGAGCT}
+  - {well: H7, i7_name: S790, i7_seq: GGTATAGG, i5_name: S594, i5_seq: TACTCCAG}
+  - {well: A8, i7_name: S791, i7_seq: TCTAGGAG, i5_name: S529, i5_seq: AGTGACCT}
+  - {well: B8, i7_name: S726, i7_seq: TGCGTAAC, i5_name: S577, i5_seq: AGCCTATC}
+  - {well: C8, i7_name: S767, i7_seq: CTTGCTAG, i5_name: S572, i5_seq: TCATCTCC}
+  - {well: D8, i7_name: S738, i7_seq: AGCGAGAT, i5_name: S525, i5_seq: CCAGTATC}
+  - {well: E8, i7_name: S766, i7_seq: TATGGCAC, i5_name: S555, i5_seq: TTGCGAGA}
+  - {well: F8, i7_name: S711, i7_seq: GAATCACC, i5_name: S560, i5_seq: GAACGAAG}
+  - {well: G8, i7_name: S759, i7_seq: GTAAGGTG, i5_name: S516, i5_seq: CGAATTGC}
+  - {well: H8, i7_name: S721, i7_seq: CGAGAGAA, i5_name: S508, i5_seq: GGAAGAGA}
+  - {well: A9, i7_name: S723, i7_seq: CGCAACTA, i5_name: S502, i5_seq: TCGGATTC}
+  - {well: B9, i7_name: S707, i7_seq: CACAGACT, i5_name: S596, i5_seq: CTGTACCA}
+  - {well: C9, i7_name: S745, i7_seq: TGGAAGCA, i5_name: S557, i5_seq: GAGAGTAC}
+  - {well: D9, i7_name: S746, i7_seq: CAATAGCC, i5_name: S583, i5_seq: TCTACGCA}
+  - {well: E9, i7_name: S778, i7_seq: CTCGAACA, i5_name: S522, i5_seq: GCAATTCC}
+  - {well: F9, i7_name: S781, i7_seq: GGCAAGTT, i5_name: S510, i5_seq: CTCAGAAG}
+  - {well: G9, i7_name: S740, i7_seq: AGCTACCA, i5_name: S570, i5_seq: GTCCTAAG}
+  - {well: H9, i7_name: S792, i7_seq: CAGCATAC, i5_name: S534, i5_seq: GCGTTAGA}
+  - {well: A10, i7_name: S705, i7_seq: CGTATCTC, i5_name: S563, i5_seq: CAAGGTAC}
+  - {well: B10, i7_name: S701, i7_seq: TTACGTGC, i5_name: S597, i5_seq: AGACCTTG}
+  - {well: C10, i7_name: S754, i7_seq: AGCTAAGC, i5_name: S535, i5_seq: GTCGTTAC}
+  - {well: D10, i7_name: S798, i7_seq: AAGACACC, i5_name: S527, i5_seq: GTAACCGA}
+  - {well: E10, i7_name: S751, i7_seq: CAACTCCA, i5_name: S542, i5_seq: GAATCCGT}
+  - {well: F10, i7_name: S717, i7_seq: GATCTTGC, i5_name: S595, i5_seq: CATGAGCA}
+  - {well: G10, i7_name: S765, i7_seq: CTTCACTG, i5_name: S549, i5_seq: CTTAGGAC}
+  - {well: H10, i7_name: S793, i7_seq: CTCGACTT, i5_name: S573, i5_seq: ATCTGACC}
+  - {well: A11, i7_name: S719, i7_seq: GTACACCT, i5_name: S569, i5_seq: TCCTCATG}
+  - {well: B11, i7_name: S744, i7_seq: CCAAGGTT, i5_name: S552, i5_seq: AGGATAGC}
+  - {well: C11, i7_name: S785, i7_seq: GAACGGTT, i5_name: S504, i5_seq: GGAGGAAT}
+  - {well: D11, i7_name: S718, i7_seq: CCAGTTGA, i5_name: S515, i5_seq: GACGTCAT}
+  - {well: E11, i7_name: S748, i7_seq: GTCATCGT, i5_name: S553, i5_seq: CCGCTTAA}
+  - {well: F11, i7_name: S768, i7_seq: CAATGCGA, i5_name: S558, i5_seq: GACGAACT}
+  - {well: G11, i7_name: S741, i7_seq: GGTTGAAC, i5_name: S584, i5_seq: TCCACGTT}
+  - {well: H11, i7_name: S720, i7_seq: CTTCGGTT, i5_name: S514, i5_seq: AACCAGAG}
+  - {well: A12, i7_name: S731, i7_seq: CGGCATTA, i5_name: S571, i5_seq: GTCAGTCA}
+  - {well: B12, i7_name: S789, i7_seq: CACGCAAT, i5_name: S579, i5_seq: CCTTCCAT}
+  - {well: C12, i7_name: S787, i7_seq: GGAATGTC, i5_name: S588, i5_seq: AGGAACAC}
+  - {well: D12, i7_name: S703, i7_seq: TGGTGAAG, i5_name: S539, i5_seq: CTTACAGC}
+  - {well: E12, i7_name: S776, i7_seq: GGACATCA, i5_name: S537, i5_seq: TACCTGCA}
+  - {well: F12, i7_name: S782, i7_seq: GGTGTACA, i5_name: S528, i5_seq: AGACGCTA}
+  - {well: G12, i7_name: S730, i7_seq: GATAGCCA, i5_name: S580, i5_seq: CAACACAG}
+  - {well: H12, i7_name: S733, i7_seq: CCACAACA, i5_name: S561, i5_seq: GTACCACA}

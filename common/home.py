@@ -73,7 +73,7 @@ def render_home_page() -> None:
             st.button(
                 "AmpliconFlow",
                 key="open_app_amplicon_flow",
-                use_container_width=True,
+                width="stretch",
                 on_click=_open_app,
                 args=("amplicon_flow",),
             )
@@ -117,11 +117,18 @@ def render_home_page() -> None:
         with st.container(key="hub_tile_sample_sheet_generator"):
             st.markdown(
                 """
-                <div class="hub-tile-face hub-tile-face-disabled" aria-disabled="true">
-                  <div class="hub-card-title hub-card-title-muted">ILLUMINA SAMPLE<br>SHEET GENERATOR</div>
+                <div class="hub-tile-face">
+                  <div class="hub-card-title">ILLUMINA SAMPLE<br>SHEET GENERATOR</div>
                 </div>
                 """,
                 unsafe_allow_html=True,
+            )
+            st.button(
+                "Illumina Sample Sheet Generator",
+                key="open_app_sample_sheet_generator",
+                width="stretch",
+                on_click=_open_app,
+                args=("sample_sheet_generator",),
             )
             with st.popover(
                 "",
@@ -131,6 +138,7 @@ def render_home_page() -> None:
             ):
                 st.markdown("**Illumina Sample Sheet Generator**")
                 st.caption(
-                    "Planned helper tool for composing and validating Illumina sequencing sample "
-                    "sheets prior to instrument runs. Not yet available."
+                    "Build, validate, and export Illumina MiSeq i100 Series Sample Sheet v2 files "
+                    "using an interactive 96-well index plate selector, bulk sample-name paste, "
+                    "and auto-synced BCL Convert settings."
                 )

@@ -34,7 +34,11 @@ WorkflowHub/
 │   │       ├── monitor.py              # Live progress, rule-level error diagnostics, cancel/force-stop
 │   │       ├── reports.py              # Interactive reports, Save-As ZIP export, Storage & Cleanup
 │   │       └── settings.py             # Full config.yaml editor (all sections collapsed by default)
-│   └── sample_sheet_generator/         # Placeholder package for Illumina Sample Sheet Generator
+│   └── sample_sheet_generator/         # Illumina MiSeq i100 Series Sample Sheet v2 Generator
+│       ├── __init__.py                 # render_app() entrypoint
+│       ├── data/plates/                # Built-in YAML index plates (NEB E6440) + custom/ imports
+│       ├── core/                       # Pure-Python backend (plates, generator, validation)
+│       └── views/                      # 4-step Streamlit wizard (plate grid, samples, options, review)
 ├── .streamlit/
 │   └── config.toml                     # Theme palette & static serving toggle
 ├── styles/
